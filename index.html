@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wigner bench — QuTiP's Wigner function in the browser</title>
+<meta name="description" content="The same Wigner function as qutip.wigner, computed in the browser. Live 3D surface, CSV/JSON export, checked against QuTiP.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <h1 data-i18n="title">Wigner bench</h1>
+      <p class="sub" data-i18n="subtitle">QuTiP's Wigner function, computed in the browser</p>
+    </div>
+    <div class="langs">
+      <button data-lang="en">EN</button>
+      <button data-lang="ru">RU</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage" id="stage">
+      <div class="canvasHost" id="canvasHost"></div>
+      <div class="badge" id="badge"></div>
+      <div class="readout" id="readout"></div>
+      <div class="legend">
+        <span class="legendLabel" data-i18n="legendNeg">W &lt; 0</span>
+        <div class="bar"></div>
+        <span class="legendLabel" data-i18n="legendPos">W &gt; 0</span>
+      </div>
+    </section>
+
+    <aside class="panel">
+
+      <div class="group">
+        <h2 data-i18n="state">state</h2>
+        <div class="seg" id="kindSeg">
+          <button data-kind="coherent" data-i18n="kindCoherent">coherent</button>
+          <button data-kind="cat" data-i18n="kindCat">cat</button>
+          <button data-kind="fock" data-i18n="kindFock">Fock</button>
+        </div>
+        <label class="row" id="alphaRow">
+          <span data-i18n="alpha">alpha</span>
+          <input id="alpha" type="range" min="1" max="3.5" step="0.05" value="2.5">
+          <output id="alphaOut">2.5</output>
+        </label>
+        <label class="row" id="fockRow" hidden>
+          <span data-i18n="fockIndex">n</span>
+          <input id="fockN" type="range" min="0" max="6" step="1" value="1">
+          <output id="fockOut">1</output>
+        </label>
+        <p class="hint" data-i18n="stateHint"></p>
+      </div>
+
+      <div class="group">
+        <h2 data-i18n="time">time</h2>
+        <div class="row timeRow">
+          <button id="play" class="icon" aria-label="play">&#9654;</button>
+          <input id="time" type="range" min="0" max="6.283185" step="0.001" value="0">
+          <output id="timeOut">0.00</output>
+        </div>
+        <p class="hint" data-i18n="timeHint"></p>
+      </div>
+
+      <div class="group">
+        <h2 data-i18n="view">view</h2>
+        <div class="seg" id="viewSeg">
+          <button data-view="3d">3D</button>
+          <button data-view="2d">2D</button>
+        </div>
+        <div class="seg" id="modeSeg">
+          <button data-mode="gpu">GPU</button>
+          <button data-mode="cpu">CPU f64</button>
+        </div>
+        <label class="row">
+          <span data-i18n="grid">grid</span>
+          <select id="grid">
+            <option value="128">128 &times; 128</option>
+            <option value="192">192 &times; 192</option>
+            <option value="256">256 &times; 256</option>
+            <option value="384">384 &times; 384</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="group">
+        <h2 data-i18n="results">results</h2>
+        <dl class="stats" id="stats"></dl>
+        <canvas id="fockChart" width="300" height="64"></canvas>
+        <p class="hint" data-i18n="resultsHint"></p>
+      </div>
+
+      <div class="group">
+        <h2 data-i18n="export">export</h2>
+        <div class="buttons">
+          <button id="csv">CSV</button>
+          <button id="json">JSON</button>
+          <button id="png">PNG</button>
+          <button id="share" class="primary" data-i18n="share">Share</button>
+        </div>
+        <p class="hint" data-i18n="exportHint"></p>
+      </div>
+
+      <div class="group">
+        <h2 data-i18n="profiler">profiler</h2>
+        <dl class="stats mono" id="prof"></dl>
+      </div>
+
+    </aside>
+  </main>
+
+  <section class="about">
+    <h2 data-i18n="parityTitle">Checked against QuTiP</h2>
+    <p data-i18n="parityText"></p>
+    <table class="parity" id="parityTable">
+      <thead>
+        <tr>
+          <th data-i18n="colCase">state</th>
+          <th data-i18n="colCpu">CPU f64</th>
+          <th data-i18n="colGpu">GPU f32</th>
+        </tr>
+      </thead>
+      <tbody id="parityBody">
+        <tr><td colspan="3" class="muted" data-i18n="checking">checking…</td></tr>
+      </tbody>
+    </table>
+    <p class="note" data-i18n="note"></p>
+    <p class="note" data-i18n="credit"></p>
+    <p class="note"><a href="tools/wigner_cli.mjs">tools/wigner_cli.mjs</a> — <span data-i18n="cliNote">the same code from the command line, no browser</span>.</p>
+  </section>
+
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
