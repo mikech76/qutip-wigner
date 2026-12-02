@@ -7,7 +7,7 @@ import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/
 
 const N = 40;
 const LIM = 5.5;
-const SPEED = (2 * Math.PI) / 9; // one Kerr period in nine seconds
+const SPEED = (2 * Math.PI) / 26; // one Kerr period in 26 seconds
 
 const state = {
   kind: "coherent",
@@ -18,6 +18,7 @@ const state = {
   mode: "gpu",
   grid: 256,
   playing: true,
+  speed: 1,
   lang: "en",
 };
 
@@ -303,7 +304,7 @@ function loop(now) {
   lastFrame = now;
 
   if (state.playing) {
-    state.t = (state.t + dt * SPEED) % (2 * Math.PI);
+    state.t = (state.t + dt * SPEED * state.speed) % (2 * Math.PI);
     if (!dragging) el("time").value = state.t.toFixed(3);
     el("timeOut").textContent = state.t.toFixed(2);
   }
@@ -350,6 +351,10 @@ function wireControls() {
     state.t = Number(e.target.value);
     el("timeOut").textContent = state.t.toFixed(2);
   };
+
+  for (const b of document.querySelectorAll("#speedSeg button")) {
+    b.onclick = () => { state.speed = Number(b.dataset.speed); setSeg(el("speedSeg"), "speed", b.dataset.speed); };
+  }
 
   for (const b of document.querySelectorAll("#viewSeg button")) {
     b.onclick = () => { state.view = b.dataset.view; setSeg(el("viewSeg"), "view", state.view); };
@@ -559,6 +564,7 @@ async function boot() {
   el("grid").value = String(state.grid);
   setSeg(el("kindSeg"), "kind", state.kind);
   setSeg(el("viewSeg"), "view", state.view);
+  setSeg(el("speedSeg"), "speed", String(state.speed));
   setSeg(el("modeSeg"), "mode", state.mode);
   el("alphaRow").hidden = state.kind === "fock";
   el("fockRow").hidden = state.kind !== "fock";
