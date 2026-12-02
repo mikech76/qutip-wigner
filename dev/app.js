@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.1";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.1";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.1";
-import { strings, detectLang } from "./lib/i18n.js?v=1.8.1";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.1";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.1";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.2";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.2";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.2";
+import { strings, detectLang } from "./lib/i18n.js?v=1.8.2";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.2";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.2";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -236,7 +236,7 @@ function cameraEye() {
 function aimCamera() {
   const lightAz = (state.lightDeg * Math.PI) / 180;
   if (state.view === "3d") {
-    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (-patternTurn() * state.t) % Math.PI, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0 });
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (patternTurn() * state.t) % Math.PI, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0 });
   } else {
     bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: 1 });
   }
@@ -950,8 +950,9 @@ function updateBadge() {
 // (2*<n> = 12.5 rad) and 850..1100 for r = 1.5 (2*<n> = 9.1 rad).
 // 2*(<n> + sd(n)/2) lands within 10% of both. The animation speed and the
 // checkerboard both use it, so every state turns at a comparable pace and the
-// grid stays with the fringes (the envelope of a squeezed state shears instead
-// of rotating, so no single grid angle can follow that too).
+// grid stays with the fringes. The sign matches the direction the pattern
+// turns in the rendered frame; it used to be 2*<n> with the same sign, only
+// slower, which is why the grid fell behind the squeezed state.
 function patternTurn() {
   const mean = Number.isFinite(lastStats.mean) ? lastStats.mean : 0;
   const sd = Number.isFinite(lastStats.variance) ? Math.sqrt(Math.max(0, lastStats.variance)) : 0;
@@ -1517,7 +1518,7 @@ async function boot() {
 
   if (!cfg.grid && state.mode === "gpu") await autoTuneGrid();
 
-  window.__app = { state, buildState, density, checkerAngle: () => (-patternTurn() * state.t) % Math.PI, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
+  window.__app = { state, buildState, density, checkerAngle: () => (patternTurn() * state.t) % Math.PI, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
