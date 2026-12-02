@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.4";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.4";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.4";
-import { strings, detectLang } from "./lib/i18n.js?v=1.8.4";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.4";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.4";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.0";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.0";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.0";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.0";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.0";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.9.0";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -181,7 +181,9 @@ function buildBench() {
 function resizeCanvas() {
   if (!canvas) return;
   const rect = canvas.parentElement.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // recScale is only non-1 while recording: the canvas is drawn bigger than
+  // the window so the video is not stuck at the CSS size
+  const dpr = Math.min(window.devicePixelRatio || 1, 2) * recScale;
   const w = Math.max(1, Math.round(rect.width * dpr));
   const h = Math.max(1, Math.round(rect.height * dpr));
   if (bench) bench.resize(w, h);
@@ -1131,6 +1133,7 @@ function wireControls() {
   };
 
   el("csv").onclick = exportCSV;
+  el("rec").onclick = startRecording;
   el("json").onclick = exportJSON;
   el("png").onclick = () => canvasToPNG(
     canvas,
@@ -1303,6 +1306,110 @@ async function exportJSON() {
     moments: lastStats, integral: live.integral, negativity: live.negativity,
   });
   download(`wigner_${state.kind}_${state.t.toFixed(2)}.json`, blob);
+}
+
+// ---------------------------------------------------------------- recording
+//
+// MediaRecorder reads the WebGPU canvas itself, so the file is what is on
+// screen: the user can pause, draw the level line, switch the checkerboard on
+// and off, or let the light orbit, and all of it ends up in the video. The
+// canvas is the stage only - the caption and the legend are HTML around it.
+let recorder = null;
+let recTicker = 0;
+let recScale = 1;
+
+function videoMime() {
+  if (!window.MediaRecorder) return null;
+  const list = [
+    "video/mp4;codecs=avc1.42E01E",
+    "video/mp4",
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm",
+  ];
+  return list.find((m) => MediaRecorder.isTypeSupported(m)) || null;
+}
+
+function renderRecButton(left) {
+  const b = el("rec");
+  if (!b) return;
+  if (left > 0) {
+    b.classList.add("on");
+    b.textContent = `■ ${Math.ceil(left)} s`;
+    b.setAttribute("aria-label", t("recStop"));
+  } else {
+    b.classList.remove("on");
+    b.textContent = t("record");
+    b.removeAttribute("aria-label");
+  }
+}
+
+async function startRecording() {
+  if (recorder) {
+    recorder.stop();
+    return;
+  }
+  if (!canvas || !bench) return;
+  const mime = videoMime();
+  if (!mime) {
+    toast(t("recUnsupported"));
+    return;
+  }
+  const seconds = Number(el("recDur").value) || 10;
+  const fps = 30;
+  // at least 1280 px wide, at most 2x the window resolution
+  const cssW = canvas.clientWidth || 900;
+  recScale = Math.min(2, Math.max(1, 1280 / cssW));
+  resizeCanvas();
+  // the resize reallocates the swap chain; starting the stream immediately
+  // loses the first half second of frames and the file comes out short
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  if (!recorder && !canvas) return;
+  let stream;
+  try {
+    stream = canvas.captureStream(fps);
+  } catch {
+    toast(t("recUnsupported"));
+    return;
+  }
+  // 0.1 bits per pixel per second is generous for this scene, but the surface
+  // has smooth gradients and dithering noise compresses badly
+  const bits = Math.min(24e6, Math.max(6e6, Math.round(canvas.width * canvas.height * fps * 0.1)));
+  const chunks = [];
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bits });
+  recorder = rec;
+  // the clock starts with the first encoded frames, not with the click: right
+  // after a resize the canvas needs a few frames before the stream is live,
+  // and counting from the click makes the file half a second short
+  let stopAt = 0;
+  rec.ondataavailable = (event) => {
+    if (event.data && event.data.size) chunks.push(event.data);
+    if (!stopAt) {
+      stopAt = performance.now() + seconds * 1000;
+      renderRecButton(seconds);
+    }
+  };
+  rec.onstop = () => {
+    clearInterval(recTicker);
+    recTicker = 0;
+    recorder = null;
+    for (const track of stream.getTracks()) track.stop();
+    recScale = 1;
+    resizeCanvas();
+    const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
+    const blob = new Blob(chunks, { type: mime.split(";")[0] });
+    download(`wigner_${state.kind}_${Math.round(seconds)}s.${ext}`, blob);
+    renderRecButton(0);
+    toast(t("recSaved").replace("{mb}", (blob.size / 1048576).toFixed(1)));
+  };
+  rec.start(250);
+  renderRecButton(seconds);
+  recTicker = setInterval(() => {
+    if (!stopAt) return;
+    const left = (stopAt - performance.now()) / 1000;
+    if (left <= 0) rec.stop();
+    else renderRecButton(left);
+  }, 200);
 }
 
 async function share() {

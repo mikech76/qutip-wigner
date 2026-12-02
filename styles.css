@@ -391,6 +391,17 @@ button.icon.on { background: var(--accent); color: #14100a; border-color: var(--
 }
 .buttons button:hover { border-color: var(--accent); }
 .buttons button.primary { background: var(--accent); color: #14100a; border-color: var(--accent); font-weight: 600; }
+.recRow select {
+  flex: 0 0 86px;
+  background: var(--panel2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+}
+#rec.on { background: #d63b3b; border-color: #d63b3b; color: #fff; font-weight: 600; }
 
 .stats {
   display: grid;

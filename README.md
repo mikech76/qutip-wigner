@@ -78,6 +78,10 @@ What `qutip.wigner` plus `numpy.savetxt` would give you:
 - **JSON** - grid, parameters, moments, integral, negativity, W
 - **SVG** - vector contour lines, opens in Inkscape or Illustrator
 - **PNG** - the current view with a caption burned in; the caption can be turned off
+- **MP4 / WebM** - a recording of the canvas itself (5-30 s): pause, scrub, draw the
+  level line, switch the checkerboard and the light while it runs, and all of it is
+  in the file. Chromium records H.264 at 1280 px wide or more; the canvas is the
+  stage, so the caption and the legend are not in the video
 
 On screen, live: `<n>`, `var(n)`, `min/max W`, the negativity
 `(integral(|W|) - integral(W)) / 2 dx dp`, the integral itself as a
