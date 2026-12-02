@@ -9,6 +9,8 @@ export const DEFAULTS = {
   kind: "coherent",
   alpha: 2.5,
   n: 1,
+  r: 1,
+  theta: 0,
   t: 0,
   view: "3d",
   mode: "gpu",
@@ -29,13 +31,19 @@ export function parseHash(hash = location.hash) {
 
 export function demoConfig(params) {
   const cfg = {};
-  if (["coherent", "cat", "fock"].includes(params.kind)) cfg.kind = params.kind;
+  if (["coherent", "cat", "fock", "squeezed"].includes(params.kind)) cfg.kind = params.kind;
 
   const alpha = Number(params.alpha);
   if (Number.isFinite(alpha) && alpha >= 0.5 && alpha <= 5) cfg.alpha = alpha;
 
   const n = Math.round(Number(params.n));
   if (Number.isFinite(n) && n >= 0 && n < 40) cfg.n = n;
+
+  const r = Number(params.r);
+  if (Number.isFinite(r) && r >= 0 && r <= 2) cfg.r = r;
+
+  const th = Number(params.th);
+  if (Number.isFinite(th)) cfg.theta = ((th % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
 
   const t = Number(params.t);
   if (Number.isFinite(t)) cfg.t = ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
@@ -71,6 +79,8 @@ export function buildHash(state) {
   if (state.kind !== DEFAULTS.kind) p.set("kind", state.kind);
   if (Math.abs(state.alpha - DEFAULTS.alpha) > 1e-9) p.set("alpha", state.alpha.toFixed(2));
   if (state.n !== DEFAULTS.n) p.set("n", String(state.n));
+  if (Math.abs(state.r - DEFAULTS.r) > 1e-9) p.set("r", state.r.toFixed(2));
+  if (state.theta > 1e-9) p.set("th", state.theta.toFixed(3));
   if (Math.abs(state.t) > 1e-6) p.set("t", state.t.toFixed(3));
   if (state.view !== DEFAULTS.view) p.set("view", state.view);
   if (state.mode !== DEFAULTS.mode) p.set("mode", state.mode);

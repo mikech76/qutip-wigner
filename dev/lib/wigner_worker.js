@@ -25,19 +25,22 @@ try {
   throw error;
 }
 
-const { coherent, cat, fock, kerr, density } = mods.physics;
+const { coherent, cat, fock, squeezed, kerr, density } = mods.physics;
 const { makeTables, wignerClenshaw } = mods.wigner;
 
 let tables = null;
 let tableN = 0;
 
-handle = ({ id, kind, alpha, n, t, N, grid, lim }) => {
+handle = ({ id, kind, alpha, n, r, theta, t, N, grid, lim }) => {
   if (tableN !== N) {
     tables = makeTables(N);
     tableN = N;
   }
 
-  const base = kind === "cat" ? cat(N, alpha) : kind === "fock" ? fock(N, n) : coherent(N, alpha);
+  const base = kind === "cat" ? cat(N, alpha)
+  : kind === "fock" ? fock(N, n)
+  : kind === "squeezed" ? squeezed(N, r, theta)
+  : coherent(N, alpha);
   const psi = kerr(base, t);
   const rho = density(psi);
 

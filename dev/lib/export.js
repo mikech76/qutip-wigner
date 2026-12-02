@@ -18,7 +18,7 @@ export function wignerCSV({ W, nx, ny, x0, dx, y0, dy, meta }) {
   const lines = [
     "# Wigner function W(x,y), computed in the browser with a port of",
     "# qutip.wigner(..., method='clenshaw'). Rows are y, columns are x.",
-    `# state: ${meta.kind}, alpha=${meta.alpha.toFixed(4)}, N=${meta.N}`,
+    `# state: ${meta.kind}, ${meta.param}, N=${meta.N}`,
     `# chi*t: ${meta.chiT.toFixed(6)}`,
     `# x: ${nx} points, ${x0} .. ${(x0 + (nx - 1) * dx).toFixed(6)}`,
     `# y: ${ny} points, ${y0} .. ${(y0 + (ny - 1) * dy).toFixed(6)}`,
@@ -44,7 +44,7 @@ export function wignerJSON({ W, nx, ny, x0, dx, y0, dy, meta, moments, integral,
   const doc = {
     tool: "wigner-bench",
     algorithm: "port of qutip.wigner(..., method='clenshaw')",
-    state: { kind: meta.kind, alpha: meta.alpha, N: meta.N, chiT: meta.chiT },
+    state: { kind: meta.kind, param: meta.param, N: meta.N, chiT: meta.chiT },
     grid: { nx, ny, x0, dx, y0, dy },
     moments: { mean_n: moments.mean, var_n: moments.variance, norm: moments.norm },
     integral,

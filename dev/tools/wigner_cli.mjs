@@ -5,10 +5,11 @@
 //
 //   node wigner_cli.mjs --kind coherent --alpha 2.5 --t 1.5708 --grid 256 --csv w.csv
 //   node wigner_cli.mjs --kind cat --alpha 2 --grid 384 --json w.json --svg w.svg
+//   node wigner_cli.mjs --kind squeezed --r 1.5 --theta 0.8 --grid 256 --csv w.csv
 //   node wigner_cli.mjs --kind coherent --t 1.5708 --device gpu
 
 import { writeFile } from "node:fs/promises";
-import { coherent, cat, fock, kerr, density, moments } from "../lib/physics.js";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "../lib/physics.js";
 import { makeTables, wignerClenshaw } from "../lib/wigner.js";
 import { wignerCSV, wignerJSON, contourSVG } from "../lib/export.js";
 
@@ -22,17 +23,20 @@ function arg(name, fallback) {
 const kind = String(arg("kind", "coherent"));
 const alpha = Number(arg("alpha", 2.5));
 const n = Number(arg("n", 1));
+const rSq = Number(arg("r", 1));
+const thetaSq = Number(arg("theta", 0));
 const chiT = Number(arg("t", 0));
 const grid = Number(arg("grid", 256));
-const N = Number(arg("N", 40));
+// squeezing needs a larger cutoff, so the default follows the state
+const N = Number(arg("N", kind === "squeezed" ? 120 : 40));
 const lim = Number(arg("lim", 5.5));
 const device = String(arg("device", "cpu"));
 const csvPath = arg("csv", null);
 const jsonPath = arg("json", null);
 const svgPath = arg("svg", null);
 
-if (!["coherent", "cat", "fock"].includes(kind)) {
-  console.error("--kind must be coherent, cat or fock");
+if (!["coherent", "cat", "fock", "squeezed"].includes(kind)) {
+  console.error("--kind must be coherent, cat, fock or squeezed");
   process.exit(2);
 }
 if (!(grid >= 32 && grid <= 2048)) {
@@ -40,7 +44,10 @@ if (!(grid >= 32 && grid <= 2048)) {
   process.exit(2);
 }
 
-const base = kind === "cat" ? cat(N, alpha) : kind === "fock" ? fock(N, n) : coherent(N, alpha);
+const base = kind === "cat" ? cat(N, alpha)
+  : kind === "fock" ? fock(N, n)
+  : kind === "squeezed" ? squeezed(N, rSq, thetaSq)
+  : coherent(N, alpha);
 const psi = kerr(base, chiT);
 const rho = density(psi);
 const m = moments(psi);
@@ -70,10 +77,13 @@ for (let i = 0; i < W.length; i++) {
   sum += v; abs += Math.abs(v);
 }
 const integral = sum * dx * dx;
-const negativity = (abs * dx * dx - 1) / 2;
+const negativity = (abs * dx * dx - integral) / 2;
 
-const meta = { kind, alpha, N, chiT };
-console.log(`state      ${kind}, alpha=${alpha}, N=${N}, chi*t=${chiT}`);
+const param = kind === "fock" ? `n = ${n}`
+  : kind === "squeezed" ? `r = ${rSq}, theta = ${thetaSq}`
+  : `alpha = ${alpha}`;
+const meta = { kind, param, N, chiT };
+console.log(`state      ${kind}, ${param}, N=${N}, chi*t=${chiT}`);
 console.log(`grid       ${grid} x ${grid} over [-${lim}, ${lim}]`);
 console.log(`device     ${device}`);
 console.log(`mean n     ${m.mean.toFixed(6)}   var ${m.variance.toFixed(6)}`);
