@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.7";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.7";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.7";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.7";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.7";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.7";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.8";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.8";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.8";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.8";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.8";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.8";
 
 const N = 40;
 const LIM = 5.5;
@@ -26,6 +26,7 @@ const state = {
   caption: true,
   peaks: false,
   theme: "dark",
+  opacity: 1,
   lang: "en",
   tab: "wigner",
 };
@@ -211,9 +212,9 @@ function cameraEye() {
 function aimCamera() {
   const lightAz = (state.lightDeg * Math.PI) / 180;
   if (state.view === "3d") {
-    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn });
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity });
   } else {
-    bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn });
+    bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: 1 });
   }
 }
 
@@ -607,6 +608,10 @@ function wireControls() {
   };
   el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
   el("captionOn").onchange = (e) => { state.caption = e.target.checked; captionCache = ""; };
+  el("opacity").oninput = (e) => {
+    state.opacity = Number(e.target.value) / 100;
+    el("opacityOut").textContent = `${e.target.value}%`;
+  };
   el("peaksOn").onchange = (e) => {
     state.peaks = e.target.checked;
     peaks = [];
@@ -823,6 +828,8 @@ async function boot() {
   el("gridOn").checked = state.gridOn;
   el("captionOn").checked = state.caption;
   el("peaksOn").checked = state.peaks;
+  el("opacity").value = String(Math.round(state.opacity * 100));
+  el("opacityOut").textContent = `${Math.round(state.opacity * 100)}%`;
   el("grid").value = String(state.grid);
   el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);
