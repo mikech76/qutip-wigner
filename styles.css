@@ -304,6 +304,8 @@ table.parity td.ok { color: #6fdc8c; }
 @media (max-width: 560px) {
   .panel { grid-template-columns: 1fr; }
   .stage { aspect-ratio: 4 / 5; }
+  /* the caption would sit on top of the legend on a narrow screen */
+  .caption { bottom: 44px; font-size: 10.5px; padding: 6px 8px; }
 }
 
 .about a { color: var(--accent); }
@@ -339,3 +341,23 @@ table.parity td.ok { color: #6fdc8c; }
 .advanced { margin: 8px 0 2px; font-size: 12px; }
 .advanced summary { cursor: pointer; color: var(--muted); }
 .advanced p { margin: 6px 0 0; }
+
+/* caption burned into the picture */
+.caption {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(10, 13, 20, 0.66);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: right;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  z-index: 2;
+}
+.caption b { color: var(--ink); font-weight: 600; }
+.caption:empty { display: none; }

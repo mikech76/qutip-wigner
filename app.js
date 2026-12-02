@@ -1,9 +1,9 @@
-import { initGPU, makeBench } from "./lib/gpu.js?v=2026-12-02.2";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-02.2";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-02.2";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-02.2";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-02.2";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-02.2";
+import { initGPU, makeBench } from "./lib/gpu.js?v=2026-12-02.5";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-02.5";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-02.5";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-02.5";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-02.5";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-02.5";
 
 const N = 40;
 const LIM = 5.5;
@@ -23,6 +23,7 @@ const state = {
   loop: true,
   lightDeg: 46,
   gridOn: false,
+  caption: true,
   lang: "en",
   tab: "wigner",
 };
@@ -249,6 +250,7 @@ function render(now) {
   renderStats();
   renderFockChart(psi);
   renderProfiler();
+  renderCaption();
 }
 
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
@@ -282,6 +284,37 @@ function drawFlat2D(W, nx, ny) {
 }
 
 // ------------------------------------------------------------------ panel
+
+function stageLabel() {
+  if (state.kind !== "coherent") return "";
+  const p = ((state.t % TAU) + TAU) % TAU;
+  const near = (x, tol) => Math.abs(p - x) < tol;
+  if (near(0, 0.08) || near(TAU, 0.08)) return t("stageInitial");
+  if (near(Math.PI / 2, 0.08)) return t("stageCat");
+  if (near(Math.PI, 0.08)) return t("stageRevival");
+  return "";
+}
+
+// The same three lines end up on the page and inside the exported PNG.
+function captionLines() {
+  const kindKey = state.kind === "cat" ? "kindCat" : state.kind === "fock" ? "kindFock" : "kindCoherent";
+  const param = state.kind === "fock" ? `n = ${state.n}` : `α = ${state.alpha.toFixed(2)}`;
+  const stage = stageLabel();
+  return [
+    `W(x,p) · ${t(kindKey)}, ${param}`,
+    `χt = ${state.t.toFixed(3)} (${(state.t / Math.PI).toFixed(2)}π) · ${state.grid}² · N = ${N}`,
+    `${stage ? stage + " · " : ""}⟨n⟩ = ${lastStats.mean.toFixed(2)} · negativity = ${live.negativity.toFixed(3)}`,
+  ];
+}
+
+let captionCache = "";
+function renderCaption() {
+  const html = state.caption ? captionLines().map((line, i) => (i === 0 ? `<b>${line}</b>` : line)).join("<br>") : "";
+  if (html !== captionCache) {
+    el("caption").innerHTML = html;
+    captionCache = html;
+  }
+}
 
 function renderStats() {
   const box = el("stats");
@@ -457,10 +490,15 @@ function wireControls() {
     el("lightOut").textContent = `${state.lightDeg}°`;
   };
   el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
+  el("captionOn").onchange = (e) => { state.caption = e.target.checked; captionCache = ""; };
 
   el("csv").onclick = exportCSV;
   el("json").onclick = exportJSON;
-  el("png").onclick = () => canvasToPNG(canvas, `wigner_${state.kind}_${state.t.toFixed(2)}.png`);
+  el("png").onclick = () => canvasToPNG(
+    canvas,
+    `wigner_${state.kind}_${state.t.toFixed(2)}.png`,
+    state.caption ? captionLines() : [],
+  );
   el("share").onclick = share;
 
   for (const b of document.querySelectorAll("#tabs button")) {
@@ -659,6 +697,7 @@ async function boot() {
   el("light").value = state.lightDeg;
   el("lightOut").textContent = `${state.lightDeg}°`;
   el("gridOn").checked = state.gridOn;
+  el("captionOn").checked = state.caption;
   el("grid").value = String(state.grid);
   el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);
