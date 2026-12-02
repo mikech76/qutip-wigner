@@ -324,6 +324,19 @@ main {
 .row > span { flex: 0 0 74px; }
 .row input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
 .row output { flex: 0 0 48px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+.row input[type=number] {
+  flex: 0 0 64px;
+  background: var(--panel2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.row input[type=number]:focus { outline: 1px solid var(--accent); }
 .row select {
   flex: 1;
   background: var(--panel2);

@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.0.7";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.0.7";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.0.7";
-import { strings, detectLang } from "./lib/i18n.js?v=1.0.7";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.0.7";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.0.7";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.2.1";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.2.1";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.2.1";
+import { strings, detectLang } from "./lib/i18n.js?v=1.2.1";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.2.1";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.2.1";
 
 const N = 40;
 const LIM = 5.5;
@@ -17,7 +17,7 @@ const state = {
   t: 0,
   view: "3d",
   mode: "gpu",
-  grid: 256,
+  grid: 384,
   playing: true,
   rate: 10,        // degrees per second of the pattern turning in phase space
   loop: true,
@@ -445,6 +445,7 @@ function toast(text) {
 // between, the peak is behind a hump and its marker would float in the air.
 function peakVisible(p) {
   if (!surfaceW) return true;
+  if (state.opacity < 0.995) return true;
   const eye = cameraEye();
   const z = p.v * 1.75;
   const steps = 48;
@@ -505,17 +506,20 @@ function renderPeaks() {
   }
 }
 
-// nearest marker within ~4 dot diameters, so aiming is not pixel hunting
+// nearest marker within ~4 dot diameters, so aiming is not pixel hunting.
+// Projects on demand: a click also lands while the drag has hidden the markers.
 function hitPeak(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const x = clientX - rect.left;
   const y = clientY - rect.top;
   let best = -1;
   let bestD = 46;
-  for (const p of peakScreen) {
-    const d = Math.hypot(p.x - x, p.y - y);
-    if (d < bestD) { bestD = d; best = p.i; }
-  }
+  peaks.forEach((p, i) => {
+    const at = projectPeak(p);
+    if (!at) return;
+    const d = Math.hypot(at.sx - x, at.sy - y);
+    if (d < bestD) { bestD = d; best = i; }
+  });
   return best;
 }
 
@@ -655,7 +659,7 @@ function loop(now) {
   if (state.playing) {
     advance(dt);
     el("time").value = state.t.toFixed(3);
-    el("timeOut").textContent = state.t.toFixed(2);
+    el("timeOut").value = state.t.toFixed(2);
   }
   render(now);
   updateBadge();
@@ -686,25 +690,25 @@ function wireControls() {
 
   el("alpha").oninput = (e) => {
     state.alpha = Number(e.target.value);
-    el("alphaOut").textContent = state.alpha.toFixed(2);
+    el("alphaOut").value = state.alpha.toFixed(2);
     cpuResult = null;
   };
   el("fockN").oninput = (e) => {
     state.n = Number(e.target.value);
-    el("fockOut").textContent = String(state.n);
+    el("fockOut").value = String(state.n);
     cpuResult = null;
   };
 
   el("play").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
   el("time").oninput = (e) => {
     state.t = Number(e.target.value);
-    el("timeOut").textContent = state.t.toFixed(2);
+    el("timeOut").value = state.t.toFixed(2);
     cpuResult = null;
   };
 
   el("rate").oninput = (e) => {
     state.rate = Number(e.target.value);
-    el("rateOut").textContent = String(state.rate);
+    el("rateOut").value = String(state.rate);
   };
   el("loopOn").onchange = (e) => { state.loop = e.target.checked; };
 
@@ -722,8 +726,8 @@ function wireControls() {
         state.grid = 128;
         el("grid").value = "128";
         rebuild();
-      } else if (state.mode === "gpu" && previous === "cpu" && lastGpuGrid > state.grid) {
-        state.grid = lastGpuGrid;
+      } else if (state.mode === "gpu" && previous === "cpu") {
+        state.grid = Math.max(lastGpuGrid, 384);
         el("grid").value = String(state.grid);
         rebuild();
       }
@@ -733,17 +737,37 @@ function wireControls() {
 
   el("light").oninput = (e) => {
     state.lightDeg = Number(e.target.value);
-    el("lightOut").textContent = `${state.lightDeg}°`;
+    el("lightOut").value = String(state.lightDeg);
   };
-  el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
+  el("gridOn").onchange = (e) => {
+    state.gridOn = e.target.checked;
+    el("checkerRow").hidden = !state.gridOn;
+  };
   el("captionOn").onchange = (e) => { state.caption = e.target.checked; captionCache = ""; };
+  const link = (numId, rangeId) => {
+    const num = el(numId);
+    num.onchange = () => {
+      const v = Number(num.value);
+      if (!Number.isFinite(v)) return;
+      el(rangeId).value = String(v);
+      el(rangeId).dispatchEvent(new Event("input"));
+    };
+  };
+  link("alphaOut", "alpha");
+  link("fockOut", "fockN");
+  link("timeOut", "time");
+  link("rateOut", "rate");
+  link("lightOut", "light");
+  link("checkerOut", "checkerCells");
+  link("opacityOut", "opacity");
+
   el("opacity").oninput = (e) => {
     state.opacity = Number(e.target.value) / 100;
-    el("opacityOut").textContent = `${e.target.value}%`;
+    el("opacityOut").value = e.target.value;
   };
   el("checkerCells").oninput = (e) => {
     state.checkerCells = Number(e.target.value);
-    el("checkerOut").textContent = e.target.value;
+    el("checkerOut").value = e.target.value;
   };
   el("peaksOn").onchange = (e) => {
     state.peaks = e.target.checked;
@@ -767,7 +791,9 @@ function wireControls() {
     b.onclick = () => { state.tab = b.dataset.tab; };
   }
 
+  let downAt = null;
   canvas.addEventListener("pointerdown", (e) => {
+    downAt = { x: e.clientX, y: e.clientY };
     dragging = { x: e.clientX, y: e.clientY, yaw: camera.yaw, pitch: camera.pitch };
     canvas.setPointerCapture(e.pointerId);
   });
@@ -787,8 +813,8 @@ function wireControls() {
         state.isoOn = true;
         tip.style.display = "block";
         tip.textContent = `${t("sliceLabel")} W = ${hit.w.toFixed(3)}`;
-        tip.style.left = `${e.clientX - canvas.getBoundingClientRect().left + 16}px`;
-        tip.style.top = `${e.clientY - canvas.getBoundingClientRect().top + 16}px`;
+        tip.style.left = `${e.clientX - canvas.getBoundingClientRect().left + 26}px`;
+        tip.style.top = `${e.clientY - canvas.getBoundingClientRect().top + 18}px`;
       } else {
         state.isoOn = false;
         tip.style.display = "none";
@@ -802,6 +828,7 @@ function wireControls() {
   canvas.addEventListener("pointerup", () => { dragging = null; });
   canvas.addEventListener("click", async (e) => {
     if (state.view !== "3d" || !state.peaks) return;
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) return;
     const idx = hitPeak(e.clientX, e.clientY);
     if (idx < 0) return;
     const p = peaks[idx];
@@ -998,23 +1025,24 @@ async function boot() {
 
   applyLang(state.lang);
   el("alpha").value = state.alpha;
-  el("alphaOut").textContent = state.alpha.toFixed(2);
+  el("alphaOut").value = state.alpha.toFixed(2);
   el("fockN").value = state.n;
-  el("fockOut").textContent = String(state.n);
+  el("fockOut").value = String(state.n);
   el("time").value = state.t;
-  el("timeOut").textContent = state.t.toFixed(2);
+  el("timeOut").value = state.t.toFixed(2);
   el("rate").value = state.rate;
-  el("rateOut").textContent = String(state.rate);
+  el("rateOut").value = String(state.rate);
   el("loopOn").checked = state.loop;
   el("light").value = state.lightDeg;
-  el("lightOut").textContent = `${state.lightDeg}°`;
+  el("lightOut").value = String(state.lightDeg);
   el("gridOn").checked = state.gridOn;
+  el("checkerRow").hidden = !state.gridOn;
   el("captionOn").checked = state.caption;
   el("peaksOn").checked = state.peaks;
   el("checkerCells").value = String(state.checkerCells);
-  el("checkerOut").textContent = String(state.checkerCells);
+  el("checkerOut").value = String(state.checkerCells);
   el("opacity").value = String(Math.round(state.opacity * 100));
-  el("opacityOut").textContent = `${Math.round(state.opacity * 100)}%`;
+  el("opacityOut").value = String(Math.round(state.opacity * 100));
   el("grid").value = String(state.grid);
   el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);
