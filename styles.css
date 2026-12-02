@@ -361,3 +361,31 @@ table.parity td.ok { color: #6fdc8c; }
 }
 .caption b { color: var(--ink); font-weight: 600; }
 .caption:empty { display: none; }
+
+/* local extrema markers */
+.peaks { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.peak {
+  position: absolute;
+  width: 11px; height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 179, 92, 0.95);
+  background: rgba(255, 179, 92, 0.18);
+  pointer-events: auto;
+  cursor: default;
+}
+.peak.neg { border-color: rgba(76, 157, 255, 0.95); background: rgba(76, 157, 255, 0.18); }
+.peak span {
+  position: absolute;
+  left: 14px;
+  top: -5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(8, 10, 16, 0.9);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 11px;
+  white-space: nowrap;
+  display: none;
+}
+.peak:hover span { display: block; }

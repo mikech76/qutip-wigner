@@ -1,9 +1,9 @@
-import { initGPU, makeBench } from "./lib/gpu.js?v=2026-12-02.5";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-02.5";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-02.5";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-02.5";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-02.5";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-02.5";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.2";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.2";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.2";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.2";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.2";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.2";
 
 const N = 40;
 const LIM = 5.5;
@@ -24,6 +24,7 @@ const state = {
   lightDeg: 46,
   gridOn: false,
   caption: true,
+  peaks: false,
   lang: "en",
   tab: "wigner",
 };
@@ -40,6 +41,7 @@ let xs = null, ys = null;
 let dx = 0, dy = 0;
 
 let camera = { yaw: -55, pitch: 32, dist: 2.3 };
+let lastGpuGrid = 256;
 let dragging = null;
 
 let __frames = 0;
@@ -54,6 +56,10 @@ let live = { min: 0, max: 0, integral: 1, negativity: 0 };
 let reduceBusy = false;
 let lastReduce = 0;
 let lastStats = { mean: 0, variance: 0, norm: 1 };
+
+let peaks = [];
+let peaksAt = 0;
+let peakBusy = false;
 
 let cpuWorker = null;
 let cpuBusy = false;
@@ -121,9 +127,16 @@ async function setupCanvas() {
   buildBench();
 }
 
+// the surface mesh can be finer than the physics grid: the vertex shader
+// samples the W buffer with a cubic, so 128x128 data still draws smoothly
+function meshFor(grid) {
+  const cap = window.matchMedia("(max-width: 900px)").matches ? 256 : 512;
+  return Math.min(cap, Math.max(2 * grid, 256));
+}
+
 function buildBench() {
   makeGrid(state.grid);
-  bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N });
+  bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N, mesh: meshFor(state.grid) });
   bench.setTables(tables);
   bench.setGrid(-LIM, dx, -LIM, dy);
   resizeCanvas();
@@ -251,6 +264,8 @@ function render(now) {
   renderFockChart(psi);
   renderProfiler();
   renderCaption();
+  renderPeaks();
+  updatePeaks(now);
 }
 
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
@@ -284,6 +299,82 @@ function drawFlat2D(W, nx, ny) {
 }
 
 // ------------------------------------------------------------------ panel
+
+// Local extrema of the W grid, thinned so labels do not pile up.
+function findPeaks(W, G) {
+  const out = [];
+  for (let y = 1; y < G - 1; y++) {
+    for (let x = 1; x < G - 1; x++) {
+      const v = W[y * G + x];
+      if (Math.abs(v) < 0.06) continue;
+      let high = true, low = true;
+      for (let dy = -1; dy <= 1 && (high || low); dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const n = W[(y + dy) * G + x + dx];
+          if (n > v) high = false;
+          if (n < v) low = false;
+        }
+      }
+      if (high || low) out.push({ x: (x / (G - 1) - 0.5) * 2, y: (y / (G - 1) - 0.5) * 2, v });
+    }
+  }
+  out.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+  const kept = [];
+  for (const p of out) {
+    if (kept.every((q) => Math.hypot(q.x - p.x, q.y - p.y) > 0.08)) kept.push(p);
+    if (kept.length >= 14) break;
+  }
+  return kept;
+}
+
+async function updatePeaks(now) {
+  if (!state.peaks || state.view !== "3d" || !bench) return;
+  if (peakBusy || now - peaksAt < 700) return;
+  peakBusy = true;
+  peaksAt = now;
+  try {
+    let W = null;
+    if (state.mode === "cpu" && cpuResult) W = new Float32Array(cpuResult.W);
+    else W = await bench.readback();
+    if (W) peaks = findPeaks(W, state.grid);
+  } catch {
+    /* a readback can race with the reduction; try again next time */
+  } finally {
+    peakBusy = false;
+  }
+}
+
+// Same matrices the renderer uses, so markers sit on the surface.
+let peaksKey = "";
+
+function renderPeaks() {
+  const host = el("peaks");
+  if (!state.peaks || state.view !== "3d" || !peaks.length) {
+    if (host.childElementCount) { host.innerHTML = ""; peaksKey = ""; }
+    return;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const key = `${peaks.length}|${peaks[0].v.toFixed(4)}|${camera.yaw.toFixed(2)}|${camera.pitch.toFixed(2)}|${camera.dist.toFixed(2)}|${rect.width}|${rect.height}`;
+  if (key === peaksKey) return;
+  peaksKey = key;
+  const eye = cameraEye();
+  const vp = mul(perspective(0.85, rect.width / Math.max(1, rect.height), 0.05, 60), lookAt(eye, [0, 0, 0], [0, 0, 1]));
+  const parts = [];
+  for (const p of peaks) {
+    const z = p.v * 1.75;
+    const cx = vp[0] * p.x + vp[4] * p.y + vp[8] * z + vp[12];
+    const cy = vp[1] * p.x + vp[5] * p.y + vp[9] * z + vp[13];
+    const cw = vp[3] * p.x + vp[7] * p.y + vp[11] * z + vp[15];
+    if (cw <= 0.001) continue;
+    const sx = (cx / cw * 0.5 + 0.5) * rect.width;
+    const sy = (1 - (cy / cw * 0.5 + 0.5)) * rect.height;
+    if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) continue;
+    const cls = p.v < 0 ? "peak neg" : "peak";
+    parts.push(`<div class="${cls}" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px"><span>W = ${p.v.toFixed(3)}</span></div>`);
+  }
+  host.innerHTML = parts.join("");
+}
 
 function stageLabel() {
   if (state.kind !== "coherent") return "";
@@ -477,10 +568,20 @@ function wireControls() {
   }
   for (const b of document.querySelectorAll("#modeSeg button")) {
     b.onclick = () => {
+      const previous = state.mode;
       state.mode = b.dataset.mode;
       setSeg(el("modeSeg"), "mode", state.mode);
       cpuResult = null;
-      if (state.mode === "cpu" && state.grid > 192) { state.grid = 128; el("grid").value = "128"; rebuild(); }
+      if (state.mode === "cpu" && state.grid > 192) {
+        lastGpuGrid = state.grid;
+        state.grid = 128;
+        el("grid").value = "128";
+        rebuild();
+      } else if (state.mode === "gpu" && previous === "cpu" && lastGpuGrid > state.grid) {
+        state.grid = lastGpuGrid;
+        el("grid").value = String(state.grid);
+        rebuild();
+      }
     };
   }
   el("grid").onchange = (e) => { state.grid = Number(e.target.value); rebuild(); };
@@ -491,6 +592,12 @@ function wireControls() {
   };
   el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
   el("captionOn").onchange = (e) => { state.caption = e.target.checked; captionCache = ""; };
+  el("peaksOn").onchange = (e) => {
+    state.peaks = e.target.checked;
+    peaks = [];
+    peaksAt = 0;
+    if (!state.peaks) el("peaks").innerHTML = "";
+  };
 
   el("csv").onclick = exportCSV;
   el("json").onclick = exportJSON;
@@ -512,7 +619,7 @@ function wireControls() {
   });
   canvas.addEventListener("pointermove", (e) => {
     if (dragging) {
-      camera.yaw = dragging.yaw + (e.clientX - dragging.x) * 0.35;
+      camera.yaw = dragging.yaw - (e.clientX - dragging.x) * 0.35;
       camera.pitch = Math.max(-85, Math.min(85, dragging.pitch + (e.clientY - dragging.y) * 0.3));
     } else if (state.view === "2d") {
       hoverReadout(e);
@@ -521,7 +628,7 @@ function wireControls() {
   canvas.addEventListener("pointerup", () => { dragging = null; });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
-    camera.dist = Math.max(1.5, Math.min(8, camera.dist * (1 + Math.sign(e.deltaY) * 0.08)));
+    camera.dist = Math.max(0.35, Math.min(8, camera.dist * (1 + Math.sign(e.deltaY) * 0.08)));
   }, { passive: false });
 
   window.addEventListener("keydown", (e) => {
@@ -551,7 +658,7 @@ function rebuild() {
   cpuResult = null;
   makeGrid(state.grid);
   if (gpu && bench) {
-    bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N });
+    bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N, mesh: meshFor(state.grid) });
     bench.setTables(tables);
     bench.setGrid(-LIM, dx, -LIM, dy);
     resizeCanvas();
@@ -698,6 +805,7 @@ async function boot() {
   el("lightOut").textContent = `${state.lightDeg}°`;
   el("gridOn").checked = state.gridOn;
   el("captionOn").checked = state.caption;
+  el("peaksOn").checked = state.peaks;
   el("grid").value = String(state.grid);
   el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);
@@ -714,7 +822,7 @@ async function boot() {
 
   lastStats = moments(buildState());
 
-  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames };
+  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks };
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
