@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.2.1";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.2.1";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.2.1";
-import { strings, detectLang } from "./lib/i18n.js?v=1.2.1";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.2.1";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.2.1";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.3.2";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.3.2";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.3.2";
+import { strings, detectLang } from "./lib/i18n.js?v=1.3.2";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.3.2";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.3.2";
 
 const N = 40;
 const LIM = 5.5;
@@ -22,9 +22,10 @@ const state = {
   rate: 10,        // degrees per second of the pattern turning in phase space
   loop: true,
   lightDeg: 46,
+  lightAuto: false,
   gridOn: false,
   caption: true,
-  peaks: false,
+  peaks: true,
   theme: "dark",
   opacity: 1,
   checkerCells: 7,
@@ -445,25 +446,27 @@ function toast(text) {
 // between, the peak is behind a hump and its marker would float in the air.
 function peakVisible(p) {
   if (!surfaceW) return true;
-  if (state.opacity < 0.995) return true;
   const eye = cameraEye();
   const z = p.v * 1.75;
-  const steps = 48;
-  for (let i = 2; i < steps; i++) {
+  const steps = 64;
+  let prev = null;
+  for (let i = 1; i <= steps; i++) {
     const f = i / steps;
     const x = eye[0] + (p.x - eye[0]) * f;
     const y = eye[1] + (p.y - eye[1]) * f;
     const zr = eye[2] + (z - eye[2]) * f;
-    if (x <= -1 || x >= 1 || y <= -1 || y >= 1) continue;
+    if (x <= -1 || x >= 1 || y <= -1 || y >= 1) { prev = null; continue; }
     const gx = Math.round((x / 2 + 0.5) * (state.grid - 1));
     const gy = Math.round((y / 2 + 0.5) * (state.grid - 1));
     const h = surfaceW[gy * state.grid + gx] * 1.75;
-    if (h > zr + 0.02) return false;
+    const diff = zr - h;
+    // the sheet crosses the ray before the point: it is behind a hump
+    if (prev !== null && Math.sign(diff) !== Math.sign(prev) && i < steps - 1) return false;
+    prev = diff;
   }
   return true;
 }
 
-// Same matrices the renderer uses, so markers sit on the surface.
 let peaksKey = "";
 
 function projectPeak(p) {
@@ -500,7 +503,7 @@ function renderPeaks() {
       peakScreen.push({ i, x: at.sx, y: at.sy });
       const cls = p.v < 0 ? "peak neg" : "peak";
       const copy = peakCopy(p);
-      parts.push(`<div class="${cls}" style="left:${at.sx.toFixed(1)}px;top:${at.sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>W = ${p.v.toFixed(3)}</span></div>`);
+      parts.push(`<div class="${cls}" data-i="${i}" style="left:${at.sx.toFixed(1)}px;top:${at.sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>W = ${p.v.toFixed(3)}</span></div>`);
     });
     host.innerHTML = parts.join("");
   }
@@ -509,11 +512,20 @@ function renderPeaks() {
 // nearest marker within ~4 dot diameters, so aiming is not pixel hunting.
 // Projects on demand: a click also lands while the drag has hidden the markers.
 function hitPeak(clientX, clientY) {
+  // clicking the label counts too, it is easier to hit than the dot
+  for (const node of el("peaks").querySelectorAll(".peak")) {
+    const span = node.querySelector("span");
+    if (!span) continue;
+    const r = span.getBoundingClientRect();
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+      return Number(node.dataset.i);
+    }
+  }
   const rect = canvas.getBoundingClientRect();
   const x = clientX - rect.left;
   const y = clientY - rect.top;
   let best = -1;
-  let bestD = 46;
+  let bestD = 52;
   peaks.forEach((p, i) => {
     const at = projectPeak(p);
     if (!at) return;
@@ -553,6 +565,11 @@ function renderCaption() {
     el("caption").innerHTML = html;
     captionCache = html;
   }
+}
+
+function setNum(id, text) {
+  const node = el(id);
+  if (document.activeElement !== node) node.value = text;
 }
 
 function renderStats() {
@@ -656,10 +673,15 @@ function loop(now) {
   frameMs = frameMs * 0.9 + delta * 0.1;
   lastFrame = now;
 
+  if (state.lightAuto) {
+    state.lightDeg = (state.lightDeg - 1.5 * state.rate * dt + 360) % 360;
+    el("light").value = state.lightDeg.toFixed(1);
+    setNum("lightOut", state.lightDeg.toFixed(1));
+  }
   if (state.playing) {
     advance(dt);
     el("time").value = state.t.toFixed(3);
-    el("timeOut").value = state.t.toFixed(2);
+    setNum("timeOut", state.t.toFixed(2));
   }
   render(now);
   updateBadge();
@@ -690,25 +712,25 @@ function wireControls() {
 
   el("alpha").oninput = (e) => {
     state.alpha = Number(e.target.value);
-    el("alphaOut").value = state.alpha.toFixed(2);
+    setNum("alphaOut", state.alpha.toFixed(2));
     cpuResult = null;
   };
   el("fockN").oninput = (e) => {
     state.n = Number(e.target.value);
-    el("fockOut").value = String(state.n);
+    setNum("fockOut", String(state.n));
     cpuResult = null;
   };
 
   el("play").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
   el("time").oninput = (e) => {
     state.t = Number(e.target.value);
-    el("timeOut").value = state.t.toFixed(2);
+    setNum("timeOut", state.t.toFixed(2));
     cpuResult = null;
   };
 
   el("rate").oninput = (e) => {
     state.rate = Number(e.target.value);
-    el("rateOut").value = String(state.rate);
+    setNum("rateOut", String(state.rate));
   };
   el("loopOn").onchange = (e) => { state.loop = e.target.checked; };
 
@@ -737,8 +759,9 @@ function wireControls() {
 
   el("light").oninput = (e) => {
     state.lightDeg = Number(e.target.value);
-    el("lightOut").value = String(state.lightDeg);
+    setNum("lightOut", String(state.lightDeg));
   };
+  el("lightAuto").onchange = (e) => { state.lightAuto = e.target.checked; };
   el("gridOn").onchange = (e) => {
     state.gridOn = e.target.checked;
     el("checkerRow").hidden = !state.gridOn;
@@ -763,11 +786,11 @@ function wireControls() {
 
   el("opacity").oninput = (e) => {
     state.opacity = Number(e.target.value) / 100;
-    el("opacityOut").value = e.target.value;
+    setNum("opacityOut", e.target.value);
   };
   el("checkerCells").oninput = (e) => {
     state.checkerCells = Number(e.target.value);
-    el("checkerOut").value = e.target.value;
+    setNum("checkerOut", e.target.value);
   };
   el("peaksOn").onchange = (e) => {
     state.peaks = e.target.checked;
@@ -1025,24 +1048,24 @@ async function boot() {
 
   applyLang(state.lang);
   el("alpha").value = state.alpha;
-  el("alphaOut").value = state.alpha.toFixed(2);
+  setNum("alphaOut", state.alpha.toFixed(2));
   el("fockN").value = state.n;
-  el("fockOut").value = String(state.n);
+  setNum("fockOut", String(state.n));
   el("time").value = state.t;
-  el("timeOut").value = state.t.toFixed(2);
+  setNum("timeOut", state.t.toFixed(2));
   el("rate").value = state.rate;
-  el("rateOut").value = String(state.rate);
+  setNum("rateOut", String(state.rate));
   el("loopOn").checked = state.loop;
   el("light").value = state.lightDeg;
-  el("lightOut").value = String(state.lightDeg);
+  setNum("lightOut", String(state.lightDeg));
   el("gridOn").checked = state.gridOn;
   el("checkerRow").hidden = !state.gridOn;
   el("captionOn").checked = state.caption;
   el("peaksOn").checked = state.peaks;
   el("checkerCells").value = String(state.checkerCells);
-  el("checkerOut").value = String(state.checkerCells);
+  setNum("checkerOut", String(state.checkerCells));
   el("opacity").value = String(Math.round(state.opacity * 100));
-  el("opacityOut").value = String(Math.round(state.opacity * 100));
+  setNum("opacityOut", String(Math.round(state.opacity * 100)));
   el("grid").value = String(state.grid);
   el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);

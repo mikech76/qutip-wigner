@@ -199,6 +199,7 @@ main {
   transition: transform 0.12s ease, background 0.12s ease;
 }
 .peak.neg .dot { border-color: rgba(76, 157, 255, 0.95); background: rgba(76, 157, 255, 0.18); }
+.peak.neg span { border-color: rgba(76, 157, 255, 0.85); }
 .peak:hover .dot { transform: scale(1.45); background: rgba(255, 179, 92, 0.75); }
 .peak.neg:hover .dot { background: rgba(76, 157, 255, 0.75); }
 .peak span {
@@ -208,7 +209,7 @@ main {
   padding: 1px 6px;
   border-radius: 5px;
   background: rgba(8, 10, 16, 0.9);
-  border: 1px solid var(--line);
+  border: 1px solid rgba(255, 179, 92, 0.85);
   color: var(--ink);
   font-size: 11px;
   white-space: nowrap;
