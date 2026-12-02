@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.4.4";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.4.4";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.4.4";
-import { strings, detectLang } from "./lib/i18n.js?v=1.4.4";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.4.4";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.4.4";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.5.0";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.5.0";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.5.0";
+import { strings, detectLang } from "./lib/i18n.js?v=1.5.0";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.5.0";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.5.0";
 
 const N = 40;
 const LIM = 5.5;
@@ -1129,6 +1129,47 @@ async function checkVersion() {
   }
 }
 
+// Pick the heaviest grid this device can animate smoothly at the default
+// speed, so the first thing a visitor sees is not 12 fps.
+// Measures GPU work, not rAF: ten frames submitted back to back, then the
+// queue drained. Vsync cannot hide a slow device this way.
+async function measureGPU(n = 10) {
+  if (!bench || !gpu) return 999;
+  try {
+    bench.frame(state.view);
+    await gpu.device.queue.onSubmittedWorkDone();
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) bench.frame(state.view);
+    await gpu.device.queue.onSubmittedWorkDone();
+    return (performance.now() - t0) / n;
+  } catch {
+    return 999;
+  }
+}
+
+async function autoTuneGrid() {
+  if (state.mode !== "gpu" || !bench) return;
+  const steps = [384, 256, 192, 128];
+  const budget = 11; // ms of GPU work per frame, leaves room for 60 fps
+  const badge = el("badge");
+  badge.textContent = t("tuning");
+  const log = [];
+  for (const grid of steps) {
+    if (grid !== state.grid) {
+      state.grid = grid;
+      el("grid").value = String(grid);
+      rebuild();
+    }
+    const ms = await measureGPU(10);
+    log.push([grid, Math.round(ms)]);
+    if (ms <= budget) break;
+  }
+  window.__tune = log;
+  el("grid").value = String(state.grid);
+  lastGpuGrid = state.grid;
+  frameMs = 16;
+}
+
 // ------------------------------------------------------------------ boot
 
 async function boot() {
@@ -1137,8 +1178,7 @@ async function boot() {
   Object.assign(state, rest);
   if (play !== undefined) state.playing = play;
   if (!cfg.lang) state.lang = detectLang();
-  const phone = window.matchMedia("(max-width: 700px)").matches;
-  state.theme = cfg.theme || localStorage.getItem("theme") || (phone ? "light" : "dark");
+  state.theme = cfg.theme || localStorage.getItem("theme") || "light";
 
   applyLang(state.lang);
   el("alpha").value = state.alpha;
@@ -1177,6 +1217,8 @@ async function boot() {
   resizeCanvas();
 
   lastStats = moments(buildState());
+
+  if (!cfg.grid && state.mode === "gpu") await autoTuneGrid();
 
   window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
 
