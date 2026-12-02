@@ -368,6 +368,67 @@ table.parity td.ok { color: #6fdc8c; }
 .peaks { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .peak {
   position: absolute;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.peak .dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 179, 92, 0.95);
+  background: rgba(255, 179, 92, 0.18);
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.peak.neg .dot { border-color: rgba(76, 157, 255, 0.95); background: rgba(76, 157, 255, 0.18); }
+.peak:hover .dot,
+.peak.copied .dot { transform: scale(1.5); background: rgba(255, 179, 92, 0.7); }
+.peak.neg:hover .dot,
+.peak.neg.copied .dot { background: rgba(76, 157, 255, 0.7); }
+.peak span {
+  position: absolute;
+  left: 30px;
+  top: 5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(8, 10, 16, 0.9);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 11px;
+  white-space: nowrap;
+  display: none;
+}
+.peak:hover span { display: block; }
+
+/* caption burned into the picture */
+.caption {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(10, 13, 20, 0.66);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: right;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  z-index: 2;
+}
+.caption b { color: var(--ink); font-weight: 600; }
+.caption:empty { display: none; }
+
+/* local extrema markers */
+.peaks { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.peak {
+  position: absolute;
   width: 11px; height: 11px;
   margin: -5.5px 0 0 -5.5px;
   border-radius: 50%;
@@ -417,8 +478,8 @@ body.light .peak span {
 body.light .legend .bar {
   background: linear-gradient(90deg, #1a5cc4, #f7f9fc 50%, #dd6a12);
 }
-body.light .peak { border-color: rgba(196, 106, 20, 0.95); background: rgba(196, 106, 20, 0.12); }
-body.light .peak.neg { border-color: rgba(47, 116, 208, 0.95); background: rgba(47, 116, 208, 0.12); }
+body.light .peak .dot { border-color: rgba(196, 106, 20, 0.95); background: rgba(196, 106, 20, 0.12); }
+body.light .peak.neg .dot { border-color: rgba(47, 116, 208, 0.95); background: rgba(47, 116, 208, 0.12); }
 body.light .seg button.on,
 body.light .buttons button.primary { color: #fff; }
 

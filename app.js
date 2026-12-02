@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.9";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.9";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.9";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.9";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.9";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.9";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-04.1";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-04.1";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-04.1";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-04.1";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-04.1";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-04.1";
 
 const N = 40;
 const LIM = 5.5;
@@ -60,7 +60,8 @@ let lastReduce = 0;
 let lastStats = { mean: 0, variance: 0, norm: 1 };
 
 let peaks = [];
-let peaksAt = 0;
+let peakW = null;
+let peakKey = "";
 let peakBusy = false;
 
 let cpuWorker = null;
@@ -212,7 +213,7 @@ function cameraEye() {
 function aimCamera() {
   const lightAz = (state.lightDeg * Math.PI) / 180;
   if (state.view === "3d") {
-    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity });
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (2 * lastStats.mean * state.t) % Math.PI });
   } else {
     bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: 1 });
   }
@@ -279,7 +280,7 @@ function render(now) {
   renderProfiler();
   renderCaption();
   renderPeaks();
-  updatePeaks(now);
+  updatePeaks();
 }
 
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
@@ -342,21 +343,44 @@ function findPeaks(W, G) {
   return kept;
 }
 
-async function updatePeaks(now) {
-  if (!state.peaks || state.view !== "3d" || !bench) return;
-  if (peakBusy || now - peaksAt < 700) return;
+async function updatePeaks() {
+  // extrema are only useful on a still frame: while the state evolves the
+  // points would lag behind the surface by a readback
+  if (!state.peaks || state.playing || dragging || state.view !== "3d" || !bench) return;
+  const key = `${state.kind}|${state.alpha}|${state.n}|${state.t.toFixed(4)}|${state.grid}`;
+  if (key === peakKey || peakBusy) return;
   peakBusy = true;
-  peaksAt = now;
   try {
-    let W = null;
-    if (state.mode === "cpu" && cpuResult) W = new Float32Array(cpuResult.W);
-    else W = await bench.readback();
-    if (W) peaks = findPeaks(W, state.grid);
+    const W = state.mode === "cpu" && cpuResult ? new Float32Array(cpuResult.W) : await bench.readback();
+    peakW = W;
+    peaks = findPeaks(W, state.grid);
+    peakKey = key;
   } catch {
-    /* a readback can race with the reduction; try again next time */
+    /* a readback can race with the reduction; try again next frame */
   } finally {
     peakBusy = false;
   }
+}
+
+// March from the eye to the point; if the surface is above the ray anywhere in
+// between, the peak is behind a hump and its marker would float in the air.
+function peakVisible(p) {
+  if (!peakW) return true;
+  const eye = cameraEye();
+  const z = p.v * 1.75;
+  const steps = 48;
+  for (let i = 2; i < steps; i++) {
+    const f = i / steps;
+    const x = eye[0] + (p.x - eye[0]) * f;
+    const y = eye[1] + (p.y - eye[1]) * f;
+    const zr = eye[2] + (z - eye[2]) * f;
+    if (x <= -1 || x >= 1 || y <= -1 || y >= 1) continue;
+    const gx = Math.round((x / 2 + 0.5) * (state.grid - 1));
+    const gy = Math.round((y / 2 + 0.5) * (state.grid - 1));
+    const h = peakW[gy * state.grid + gx] * 1.75;
+    if (h > zr + 0.02) return false;
+  }
+  return true;
 }
 
 // Same matrices the renderer uses, so markers sit on the surface.
@@ -364,7 +388,7 @@ let peaksKey = "";
 
 function renderPeaks() {
   const host = el("peaks");
-  if (!state.peaks || state.view !== "3d" || !peaks.length) {
+  if (!state.peaks || state.view !== "3d" || !peaks.length || state.playing || dragging) {
     if (host.childElementCount) { host.innerHTML = ""; peaksKey = ""; }
     return;
   }
@@ -384,8 +408,10 @@ function renderPeaks() {
     const sx = (cx / cw * 0.5 + 0.5) * rect.width;
     const sy = (1 - (cy / cw * 0.5 + 0.5)) * rect.height;
     if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) continue;
+    if (!peakVisible(p)) continue;
     const cls = p.v < 0 ? "peak neg" : "peak";
-    parts.push(`<div class="${cls}" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px"><span>W = ${p.v.toFixed(3)}</span></div>`);
+    const copy = `W = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} alpha=${state.alpha.toFixed(2)}, grid ${state.grid}, N ${N}`;
+    parts.push(`<div class="${cls}" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>W = ${p.v.toFixed(3)}</span></div>`);
   }
   host.innerHTML = parts.join("");
 }
@@ -608,6 +634,16 @@ function wireControls() {
   };
   el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
   el("captionOn").onchange = (e) => { state.caption = e.target.checked; captionCache = ""; };
+  el("peaks").addEventListener("click", async (e) => {
+    const node = e.target.closest(".peak");
+    if (!node) return;
+    try {
+      await navigator.clipboard.writeText(node.dataset.copy);
+      node.classList.add("copied");
+      setTimeout(() => node.classList.remove("copied"), 900);
+    } catch { /* clipboard blocked */ }
+  });
+
   el("opacity").oninput = (e) => {
     state.opacity = Number(e.target.value) / 100;
     el("opacityOut").textContent = `${e.target.value}%`;
