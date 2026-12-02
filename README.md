@@ -82,8 +82,6 @@ What `qutip.wigner` plus `numpy.savetxt` would give you:
   pause, scrub, draw the level line, switch the checkerboard and the light while
   it runs, stop when you are done, then download or delete. Chromium records
   H.264 at 1280 px wide or more.
-- **GIF** - the same recording at 480 px and 10 fps, ready to download when you
-  stop; it is a loss-leader format, so treat the MP4 as the good copy
 
 On screen, live: `<n>`, `var(n)`, `min/max W`, the negativity
 `(integral(|W|) - integral(W)) / 2 dx dp`, the integral itself as a
