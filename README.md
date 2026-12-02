@@ -11,8 +11,8 @@ surface and the same numbers as QuTiP.
 
 The page shows the Wigner function of a truncated Fock state evolving under
 `H = chi * n^2` (Kerr). Three starting states: coherent, Schrödinger cat, Fock.
-You can pause, scrub time, rotate the surface, switch to a flat 2D view, and
-export the result.
+You can pause, scrub time, rotate the surface, switch to a flat 2D view,
+export the result, or import a density matrix from your own script.
 
 The evolution is real, not a parameter animation: each Fock level picks up the
 phase `exp(-i * chi * t * n^2)`, which is the exact solution for this Hamiltonian.
@@ -72,6 +72,18 @@ What `qutip.wigner` plus `numpy.savetxt` would give you:
 On screen, live: `<n>`, `var(n)`, `min/max W`, the negativity
 `(integral |W| dx dp - 1) / 2`, and the Fock distribution.
 
+## Bring your own data
+
+Since 1.6 you can drop in your own result instead of the three built-in states:
+a density matrix (`rho_re` / `rho_im`), Fock amplitudes, a precomputed Wigner
+matrix in the same JSON the page exports, or the CSV the page itself produces.
+The grid is optional, hermiticity is checked (and reported, not silently fixed),
+and the numbers on the right are recomputed from what you loaded.
+
+That is the part that turns the demo into something you can use on a result from
+your own script: compute rho in Python, export it, look at it from any angle,
+find the extrema, take a figure.
+
 ## Also in the page
 
 - 3D surface with orbit, zoom, transparency, and a light that can orbit on its own
@@ -112,8 +124,10 @@ tools/             console runner
 
 ## Limits
 
-- pure states only, and only `H = chi * n^2`
-- the Fock cutoff is fixed at 40
+- the built-in state generation and time evolution cover pure states under
+  `H = chi * n^2` only, with a Fock cutoff of 40
+- imported density matrices, amplitudes and precomputed Wigner grids can be
+  viewed and exported, but they are not time-evolved
 - the GPU path is float32, so it is an approximation of the float64 one by about 1e-7
 - not a replacement for `mesolve` or for arbitrary Hamiltonians
 
@@ -122,8 +136,7 @@ tools/             console runner
 1. squeezed states, with the squeezing strength and angle
 2. Husimi Q, switchable with Wigner on the same state
 3. density matrix heatmap next to the Fock distribution
-4. import your own density matrix (JSON)
-5. decoherence / Lindblad, as a separate tab
+4. decoherence / Lindblad, as a separate tab
 
 The order is not fixed. If a particular QuTiP calculation is slow in your work,
 say so - that is the best argument for what to build next.
