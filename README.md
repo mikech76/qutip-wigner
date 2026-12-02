@@ -1,0 +1,138 @@
+# Wigner bench
+
+A browser implementation of `qutip.wigner(..., method="clenshaw")`, with a live 3D
+surface and the same numbers as QuTiP.
+
+**Try it: https://mikech76.github.io/qutip-wigner/**
+
+![Schrödinger cat state on the 3D surface](media/wigner.png)
+
+## What it is
+
+The page shows the Wigner function of a truncated Fock state evolving under
+`H = chi * n^2` (Kerr). Three starting states: coherent, Schrödinger cat, Fock.
+You can pause, scrub time, rotate the surface, switch to a flat 2D view, and
+export the result.
+
+The evolution is real, not a parameter animation: each Fock level picks up the
+phase `exp(-i * chi * t * n^2)`, which is the exact solution for this Hamiltonian.
+
+<p>
+<img src="media/dark.png" width="49%">
+<img src="media/flat.png" width="49%">
+</p>
+
+## Where the math comes from
+
+`lib/wigner.js` and the compute shader in `lib/shaders.js` are a port of
+`_wigner_clenshaw` and `_wig_laguerre_val` from `qutip/wigner.py`. Same
+two-stage recurrence, not a rewrite: the state-dependent coefficients are
+prepared in f64, then the loop is rearranged so the GPU can run it in parallel.
+
+QuTiP walks the diagonals of rho in Python and allocates a numpy array per
+diagonal. That is where its time goes on large grids, and why the port is fast.
+
+## Accuracy
+
+129x129, N=40, same grid and same state, against `qutip.wigner` 5.3.1:
+
+| path | max abs difference |
+|---|---:|
+| CPU f64 | 5.0e-13 (the rounding of the stored reference) |
+| GPU f32 | 1.6e-7 |
+
+The page recomputes this table in your browser on load, for six states, so you
+do not have to trust the numbers above.
+
+## Speed
+
+Same machine, same state, N=40, `method="clenshaw"`, medians after warmup
+(5 runs for qutip, 10 for the GPU):
+
+| grid | qutip 5.3.1 | GPU, compute + full readback | GPU, compute straight to canvas |
+|---|---:|---:|---:|
+| 129x129 | 147 ms | 1.3 ms (113x) | 0.39 ms (377x) |
+| 256x256 | 1835 ms | 4.0 ms (459x) | 0.70 ms (2620x) |
+| 512x512 | 7472 ms | 5.0 ms (1494x) | 2.38 ms (3140x) |
+
+The middle column is the fair comparison with `qutip.wigner`, which returns an
+array: it includes copying the whole matrix back to JavaScript. The right
+column is what the page does for the animation - the matrix never leaves the
+GPU, the surface is drawn straight from the compute buffer.
+
+## Results you can take away
+
+What `qutip.wigner` plus `numpy.savetxt` would give you:
+
+- **CSV** - the W matrix in the same layout (rows are p, columns are x)
+- **JSON** - grid, parameters, moments, integral, negativity, W
+- **SVG** - vector contour lines, opens in Inkscape or Illustrator
+- **PNG** - the current view with a caption burned in; the caption can be turned off
+
+On screen, live: `<n>`, `var(n)`, `min/max W`, the negativity
+`(integral |W| dx dp - 1) / 2`, and the Fock distribution.
+
+## Also in the page
+
+- 3D surface with orbit, zoom, transparency, and a light that can orbit on its own
+- a checkerboard that co-rotates with the phase, and a size slider
+- a level line that follows the cursor, like a contour on a map
+- local extrema with values, picked by topographic prominence, so a bump on the
+  shoulder of a taller one is not marked
+- light and dark theme; the light one is the default
+- the grid is chosen automatically on first load by measuring the GPU time, so a
+  phone starts at 192 or 128 instead of a slideshow at 384
+
+## Command line
+
+The same modules run in Node, without a browser:
+
+```bash
+curl -O https://mikech76.github.io/qutip-wigner/tools/wigner_cli.bundle.mjs
+node wigner_cli.bundle.mjs --kind cat --alpha 2 --grid 256 --csv w.csv --svg w.svg
+node wigner_cli.bundle.mjs --kind coherent --t 1.5708 --device gpu --json w.json
+```
+
+`--device gpu` needs Playwright and a Chromium-based browser, because Node has
+no WebGPU. The CPU path needs nothing but Node.
+
+## Files
+
+```
+index.html, app.js, styles.css
+lib/physics.js     states, Kerr evolution, density matrix, moments
+lib/wigner.js      f64 port of the Clenshaw recursion + coefficient tables
+lib/shaders.js     WGSL: compute, 3D surface, 2D flat, reduction
+lib/gpu.js         device, pipelines, camera, readback
+lib/export.js      CSV / JSON / PNG / SVG, CLI bundle
+lib/i18n.js        ru / en
+ref/qutip_ref.json sampled qutip.wigner values for the live parity table
+tools/             console runner
+```
+
+## Limits
+
+- pure states only, and only `H = chi * n^2`
+- the Fock cutoff is fixed at 40
+- the GPU path is float32, so it is an approximation of the float64 one by about 1e-7
+- not a replacement for `mesolve` or for arbitrary Hamiltonians
+
+## Roadmap
+
+1. squeezed states, with the squeezing strength and angle
+2. Husimi Q, switchable with Wigner on the same state
+3. density matrix heatmap next to the Fock distribution
+4. import your own density matrix (JSON)
+5. decoherence / Lindblad, as a separate tab
+
+The order is not fixed. If a particular QuTiP calculation is slow in your work,
+say so - that is the best argument for what to build next.
+
+## Licence and credits
+
+MIT for this project, see `LICENSE.txt`. The Wigner algorithm is QuTiP's, under
+BSD-3-Clause, see `NOTICE.txt`.
+
+Author: Mikech76 - https://github.com/mikech76/qutip-wigner
+
+Built with an AI assistant; every number was checked against QuTiP.
