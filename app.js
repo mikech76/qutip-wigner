@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.7.3";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.7.3";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.7.3";
-import { strings, detectLang } from "./lib/i18n.js?v=1.7.3";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.7.3";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.7.3";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.7.4";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.7.4";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.7.4";
+import { strings, detectLang } from "./lib/i18n.js?v=1.7.4";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.7.4";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.7.4";
 
 const N = 40;
 const LIM = 5.5;
@@ -847,6 +847,15 @@ function renderStats() {
 }
 
 function renderProfiler() {
+  const hint = el("perfHint");
+  if (hint) {
+    if (state.mode === "cpu" && cpuResult && cpuResult.ms > 250) {
+      hint.hidden = false;
+      hint.textContent = t("perfHint").replace("{ms}", Math.round(cpuResult.ms));
+    } else {
+      hint.hidden = true;
+    }
+  }
   const box = el("prof");
   box.innerHTML = "";
   const rows = [
@@ -1003,14 +1012,10 @@ function wireControls() {
       state.mode = b.dataset.mode;
       setSeg(el("modeSeg"), "mode", state.mode);
       cpuResult = null;
-      // on a still frame one slow computation is fine; while playing it is not
-      if (state.mode === "cpu" && state.grid > 192 && state.playing) {
-        lastGpuGrid = state.grid;
-        state.grid = 128;
-        el("grid").value = "128";
-        rebuild();
-      } else if (state.mode === "gpu" && previous === "cpu") {
-        state.grid = Math.max(lastGpuGrid, 384);
+      // no automatic downgrade: the grid is the user's choice, CPU mode just
+      // reports how slow it is (see perfHint)
+      if (state.mode === "gpu" && previous === "cpu" && state.grid < 384) {
+        state.grid = 384;
         el("grid").value = String(state.grid);
         rebuild();
       }
