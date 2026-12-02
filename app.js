@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.3";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.3";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.3";
-import { strings, detectLang } from "./lib/i18n.js?v=1.8.3";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.3";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.3";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.4";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.4";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.4";
+import { strings, detectLang } from "./lib/i18n.js?v=1.8.4";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.4";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.4";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
