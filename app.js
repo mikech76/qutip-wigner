@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.7.1";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.7.1";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.7.1";
-import { strings, detectLang } from "./lib/i18n.js?v=1.7.1";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.7.1";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.7.1";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.7.3";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.7.3";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.7.3";
+import { strings, detectLang } from "./lib/i18n.js?v=1.7.3";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.7.3";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.7.3";
 
 const N = 40;
 const LIM = 5.5;
@@ -1003,7 +1003,8 @@ function wireControls() {
       state.mode = b.dataset.mode;
       setSeg(el("modeSeg"), "mode", state.mode);
       cpuResult = null;
-      if (state.mode === "cpu" && state.grid > 192) {
+      // on a still frame one slow computation is fine; while playing it is not
+      if (state.mode === "cpu" && state.grid > 192 && state.playing) {
         lastGpuGrid = state.grid;
         state.grid = 128;
         el("grid").value = "128";
