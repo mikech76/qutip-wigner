@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /dev/
+
+Sitemap: https://mikech76.github.io/qutip-wigner/sitemap.xml

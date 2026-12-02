@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.5.1";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.5.1";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.5.1";
-import { strings, detectLang } from "./lib/i18n.js?v=1.5.1";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.5.1";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.5.1";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.7.0";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.7.0";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.7.0";
+import { strings, detectLang } from "./lib/i18n.js?v=1.7.0";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.7.0";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.7.0";
 
 const N = 40;
 const LIM = 5.5;
@@ -62,6 +62,8 @@ let live = { min: 0, max: 0, integral: 1, negativity: 0 };
 let reduceBusy = false;
 let lastReduce = 0;
 let lastStats = { mean: 0, variance: 0, norm: 1 };
+
+let imported = null;
 
 let peaks = [];
 let surfaceW = null;
@@ -225,7 +227,185 @@ function aimCamera() {
   }
 }
 
+function num(v, dflt) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : dflt;
+}
+
+function finishW(W, nx, ny, grid, warning) {
+  if (nx !== ny) return null;
+  const x0 = num(grid.x0, -LIM);
+  const dx = num(grid.dx, (2 * LIM) / (nx - 1));
+  const y0 = num(grid.y0, -LIM);
+  const dy = num(grid.dy, (2 * LIM) / (ny - 1));
+  let mn = Infinity, mx = -Infinity, sum = 0, abs = 0;
+  for (let i = 0; i < W.length; i++) {
+    const v = W[i];
+    if (v < mn) mn = v;
+    if (v > mx) mx = v;
+    sum += v;
+    abs += Math.abs(v);
+  }
+  return { W, nx, ny, x0, dx, y0, dy, min: mn, max: mx, integral: sum * dx * dy, negativity: (abs * dx * dy - 1) / 2, warning };
+}
+
+function matrixToW(rows) {
+  const ny = rows.length;
+  const nx = rows[0].length;
+  const W = new Float32Array(nx * ny);
+  for (let iy = 0; iy < ny; iy++) {
+    for (let ix = 0; ix < nx; ix++) W[iy * nx + ix] = num(rows[iy][ix], 0);
+  }
+  return { W, nx, ny };
+}
+
+function gridVec(nx, grid) {
+  const xs = new Float64Array(nx);
+  const x0 = num(grid.x0, -LIM);
+  const dx = num(grid.dx, (2 * LIM) / (nx - 1));
+  for (let i = 0; i < nx; i++) xs[i] = x0 + i * dx;
+  return xs;
+}
+
+function fromRho(reRows, imRows, grid) {
+  const N = reRows.length;
+  const re = new Float64Array(N * N);
+  const im = new Float64Array(N * N);
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      re[i * N + j] = num(reRows[i][j], 0);
+      im[i * N + j] = num(imRows[i][j], 0);
+    }
+  }
+  let hermi = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      hermi = Math.max(hermi, Math.abs(re[i * N + j] - re[j * N + i]), Math.abs(im[i * N + j] + im[j * N + i]));
+    }
+  }
+  const nx = grid && grid.nx ? grid.nx : state.grid;
+  const xs = gridVec(nx, grid || {});
+  const ys = gridVec(nx, grid || {});
+  const W = wignerClenshaw(re, im, N, xs, ys, makeTables(N));
+  return finishW(Float32Array.from(W), nx, nx, { ...(grid || {}), nx }, hermi > 1e-8 ? "rho is not Hermitian" : null);
+}
+
+function fromAmps(reArr, imArr, grid) {
+  const N = reArr.length;
+  const re = new Float64Array(N * N);
+  const im = new Float64Array(N * N);
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const a = num(reArr[i], 0), b = num(imArr[i], 0);
+      const c = num(reArr[j], 0), d = num(imArr[j], 0);
+      re[i * N + j] = a * c + b * d;
+      im[i * N + j] = b * c - a * d;
+    }
+  }
+  const nx = grid && grid.nx ? grid.nx : state.grid;
+  const xs = gridVec(nx, grid || {});
+  const ys = gridVec(nx, grid || {});
+  const W = wignerClenshaw(re, im, N, xs, ys, makeTables(N));
+  return finishW(Float32Array.from(W), nx, nx, { ...(grid || {}), nx }, null);
+}
+
+function fromJSON(j) {
+  if (Array.isArray(j)) {
+    const m = matrixToW(j);
+    return finishW(m.W, m.nx, m.ny, {}, null);
+  }
+  if (Array.isArray(j.wigner)) {
+    const m = matrixToW(j.wigner);
+    return finishW(m.W, m.nx, m.ny, j.grid || {}, null);
+  }
+  if (Array.isArray(j.W)) {
+    const m = matrixToW(j.W);
+    return finishW(m.W, m.nx, m.ny, j.grid || j, null);
+  }
+  if (Array.isArray(j.rho_re) && Array.isArray(j.rho_im)) return fromRho(j.rho_re, j.rho_im, j.grid || {});
+  if (Array.isArray(j.amplitudes_re) && Array.isArray(j.amplitudes_im)) return fromAmps(j.amplitudes_re, j.amplitudes_im, j.grid || {});
+  return null;
+}
+
+function fromCSV(text) {
+  const clean = text.split(String.fromCharCode(13)).join("");
+  const lines = clean.split(String.fromCharCode(10)).filter((l) => l.trim() && !l.trim().startsWith("#"));
+  if (lines.length < 3) return null;
+  const cols = lines[0].split(",").length;
+  const rows = [];
+  for (const line of lines.slice(1)) {
+    const cells = line.split(",");
+    if (cells.length !== cols) continue;
+    rows.push(cells.slice(1).map((c) => num(c, 0)));
+  }
+  if (!rows.length) return null;
+  const m = matrixToW(rows);
+  return finishW(m.W, m.nx, m.ny, {}, null);
+}
+
+async function handleImport(file) {
+  let obj = null;
+  try {
+    const text = await file.text();
+    try {
+      obj = fromJSON(JSON.parse(text));
+    } catch {
+      obj = fromCSV(text);
+    }
+    if (obj) setImported(obj, file.name);
+    else alert(t("importHint"));
+  } catch (err) {
+    alert(String(err));
+  }
+}
+
+function setImported(obj, name) {
+  imported = { ...obj, name };
+  const sel = el("grid");
+  if (![...sel.options].some((o) => Number(o.value) === imported.nx)) {
+    const opt = document.createElement("option");
+    opt.value = String(imported.nx);
+    opt.textContent = `${imported.nx} × ${imported.nx}`;
+    sel.appendChild(opt);
+  }
+  state.grid = imported.nx;
+  sel.value = String(imported.nx);
+  lastGpuGrid = imported.nx;
+  rebuild();
+  const note = el("importNote");
+  note.hidden = false;
+  note.innerHTML = `<b>${imported.name}</b> · ${imported.nx}² · <a href="#" id="importReset">${state.lang === "ru" ? "сбросить" : "reset"}</a>${imported.warning ? ` · ${imported.warning}` : ""}`;
+  el("importReset").onclick = (e) => { e.preventDefault(); clearImported(); };
+  peakKey = "";
+}
+
+function clearImported() {
+  imported = null;
+  const note = el("importNote");
+  note.hidden = true;
+  note.textContent = "";
+}
+
+function renderImported() {
+  const t0 = performance.now();
+  live = { min: imported.min, max: imported.max, integral: imported.integral, negativity: imported.negativity };
+  lastStats = { mean: NaN, variance: NaN, norm: NaN };
+  if (bench) {
+    bench.uploadW(imported.W);
+    aimCamera();
+    bench.frame(state.view, { compute: false });
+  } else {
+    drawFlat2D(imported.W, imported.nx, imported.ny);
+  }
+  stateMs = performance.now() - t0;
+  renderStats();
+  renderProfiler();
+  renderCaption();
+  renderPeaks();
+}
+
 function render(now) {
+  if (imported) { renderImported(); return; }
   const psi = buildState();
   lastStats = moments(psi);
 
@@ -615,6 +795,14 @@ function stageLabel() {
 
 // The same three lines end up on the page and inside the exported PNG.
 function captionLines() {
+  if (imported) {
+    return [
+      `W(x,p) · ${t("importedCaption")}`,
+      `${imported.name} · ${imported.nx}²`,
+      `min ${imported.min.toFixed(3)} · max ${imported.max.toFixed(3)} · negativity ${imported.negativity.toFixed(3)}`,
+      "Mikech76 · MIT · mikech76.github.io/qutip-wigner",
+    ];
+  }
   const kindKey = state.kind === "cat" ? "kindCatLong" : state.kind === "fock" ? "kindFock" : "kindCoherent";
   const param = state.kind === "fock" ? `n = ${state.n}` : `α = ${state.alpha.toFixed(2)}`;
   const stage = stageLabel();
@@ -644,8 +832,8 @@ function renderStats() {
   const box = el("stats");
   box.innerHTML = "";
   const rows = [
-    [t("statMean"), lastStats.mean.toFixed(3)],
-    [t("statVar"), lastStats.variance.toFixed(3)],
+    [t("statMean"), Number.isFinite(lastStats.mean) ? lastStats.mean.toFixed(3) : "—"],
+    [t("statVar"), Number.isFinite(lastStats.variance) ? lastStats.variance.toFixed(3) : "—"],
     [t("statMin"), live.min.toFixed(4)],
     [t("statMax"), live.max.toFixed(4)],
     [t("statNeg"), live.negativity.toFixed(4)],
@@ -770,6 +958,7 @@ function wireControls() {
 
   for (const b of document.querySelectorAll("#kindSeg button")) {
     b.onclick = () => {
+      if (imported) clearImported();
       state.kind = b.dataset.kind;
       setSeg(el("kindSeg"), "kind", state.kind);
       el("alphaRow").hidden = state.kind === "fock";
@@ -779,11 +968,13 @@ function wireControls() {
   }
 
   el("alpha").oninput = (e) => {
+    if (imported) clearImported();
     state.alpha = Number(e.target.value);
     setNum("alphaOut", state.alpha.toFixed(2));
     cpuResult = null;
   };
   el("fockN").oninput = (e) => {
+    if (imported) clearImported();
     state.n = Number(e.target.value);
     setNum("fockOut", String(state.n));
     cpuResult = null;
@@ -791,6 +982,7 @@ function wireControls() {
 
   el("play").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
   el("time").oninput = (e) => {
+    if (imported) clearImported();
     state.t = Number(e.target.value);
     setNum("timeOut", state.t.toFixed(2));
     cpuResult = null;
@@ -865,6 +1057,13 @@ function wireControls() {
     peaks = [];
     peaksAt = 0;
     if (!state.peaks) el("peaks").innerHTML = "";
+  };
+
+  el("import").onclick = () => el("importFile").click();
+  el("importFile").onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) handleImport(file);
+    e.target.value = "";
   };
 
   el("csv").onclick = exportCSV;
