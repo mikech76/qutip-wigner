@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.0";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.0";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.0";
-import { strings, detectLang } from "./lib/i18n.js?v=1.8.0";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.0";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.0";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.1";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.1";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.1";
+import { strings, detectLang } from "./lib/i18n.js?v=1.8.1";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.1";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.1";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -236,7 +236,7 @@ function cameraEye() {
 function aimCamera() {
   const lightAz = (state.lightDeg * Math.PI) / 180;
   if (state.view === "3d") {
-    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (2 * lastStats.mean * state.t) % Math.PI, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0 });
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (-patternTurn() * state.t) % Math.PI, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0 });
   } else {
     bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: 1 });
   }
@@ -942,9 +942,21 @@ function updateBadge() {
 // `rate` is the apparent turn of the pattern in phase space: H = chi n^2 moves
 // a coherent state at 2*chi*<n> radians per unit chi*t, so this converts
 // degrees per second into d(chi t)/dt.
+// How fast the pattern at the surface actually turns, in radians per unit of
+// chi*t. For a displaced blob the lobes go at 2*<n>, but what the eye follows
+// on a squeezed state is the interference grating, which goes faster the wider
+// the photon distribution is: measured against qutip, the apparent rotation is
+// 716 deg/unit for the cat (2*<n> = 12.5 rad) and 850..1100 for r = 1.5
+// (2*<n> = 9.1 rad). 2*(<n> + sd(n)/2) lands within 10% of both. The animation
+// speed and the checkerboard angle both use it, so they stay in step.
+function patternTurn() {
+  const mean = Number.isFinite(lastStats.mean) ? lastStats.mean : 0;
+  const sd = Number.isFinite(lastStats.variance) ? Math.sqrt(Math.max(0, lastStats.variance)) : 0;
+  return Math.max(1, 2 * (mean + sd / 2));
+}
+
 function advance(dt) {
-  const meanN = Math.max(1, lastStats.mean || 1);
-  const dchi = (((state.rate * Math.PI) / 180) / (2 * meanN)) * dt;
+  const dchi = (((state.rate * Math.PI) / 180) / patternTurn()) * dt;
   let next = state.t + dchi;
   if (next >= TAU) {
     if (state.loop) {

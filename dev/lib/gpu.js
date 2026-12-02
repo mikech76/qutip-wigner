@@ -4,7 +4,7 @@
 // pass reads that same buffer for the surface height and colour, so the data
 // never makes a round trip through JavaScript.
 
-import { COMPUTE, SURFACE, FLAT, REDUCE, POST } from "./shaders.js?v=1.8.0";
+import { COMPUTE, SURFACE, FLAT, REDUCE, POST } from "./shaders.js?v=1.8.1";
 
 export async function initGPU() {
   if (!navigator.gpu) return null;
