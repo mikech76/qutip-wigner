@@ -48,18 +48,19 @@ h1 {
   font-size: 14px;
 }
 
-.langs { display: flex; gap: 6px; }
-.langs button {
+.lang {
   background: var(--panel);
   border: 1px solid var(--line);
-  color: var(--muted);
+  color: var(--ink);
   border-radius: 8px;
-  padding: 5px 11px;
+  padding: 6px 13px;
   cursor: pointer;
   font: inherit;
   font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
-.langs button.on { color: var(--ink); border-color: var(--accent); }
+.lang:hover { border-color: var(--accent); }
 
 main {
   display: grid;
@@ -306,3 +307,35 @@ table.parity td.ok { color: #6fdc8c; }
 }
 
 .about a { color: var(--accent); }
+
+/* tabs */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding: 8px 14px 9px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+}
+.tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
+.tabs button:disabled { opacity: 0.45; cursor: default; }
+
+/* checkbox rows */
+.row.check { gap: 8px; }
+.row.check input { accent-color: var(--accent); width: 16px; height: 16px; }
+.row.check span { flex: 1; color: var(--muted); }
+
+.rev { opacity: 0.75; font-variant-numeric: tabular-nums; }
+
+/* collapsible explainer */
+.advanced { margin: 8px 0 2px; font-size: 12px; }
+.advanced summary { cursor: pointer; color: var(--muted); }
+.advanced p { margin: 6px 0 0; }

@@ -1,13 +1,14 @@
-import { initGPU, makeBench } from "./lib/gpu.js";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js";
-import { strings, detectLang } from "./lib/i18n.js";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js";
+import { initGPU, makeBench } from "./lib/gpu.js?v=2026-12-02.2";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-02.2";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-02.2";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-02.2";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-02.2";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-02.2";
 
 const N = 40;
 const LIM = 5.5;
-const SPEED = (2 * Math.PI) / 26; // one Kerr period in 26 seconds
+const TAU = 2 * Math.PI;
+const REV = new URL(import.meta.url).searchParams.get("v") || "dev";
 
 const state = {
   kind: "coherent",
@@ -18,8 +19,12 @@ const state = {
   mode: "gpu",
   grid: 256,
   playing: true,
-  speed: 1,
+  rate: 10,        // degrees per second of the pattern turning in phase space
+  loop: true,
+  lightDeg: 46,
+  gridOn: false,
   lang: "en",
+  tab: "wigner",
 };
 
 const el = (id) => document.getElementById(id);
@@ -35,8 +40,8 @@ let dx = 0, dy = 0;
 
 let camera = { yaw: -55, pitch: 32, dist: 2.3 };
 let dragging = null;
-let lastInteraction = 0;
 
+let __frames = 0;
 let lastFrame = 0;
 let frameMs = 16;
 let stateMs = 0;
@@ -49,6 +54,11 @@ let reduceBusy = false;
 let lastReduce = 0;
 let lastStats = { mean: 0, variance: 0, norm: 1 };
 
+let cpuWorker = null;
+let cpuBusy = false;
+let cpuResult = null;
+let cpuSeq = 0;
+
 // ---------------------------------------------------------------- language
 
 function applyLang(lang) {
@@ -58,13 +68,15 @@ function applyLang(lang) {
   for (const node of document.querySelectorAll("[data-i18n]")) {
     node.textContent = t(node.dataset.i18n);
   }
-  for (const node of document.querySelectorAll("[data-i18n-aria-label]")) {
-    node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
+  const toggle = el("langToggle");
+  if (toggle) {
+    toggle.textContent = lang.toUpperCase();
+    toggle.setAttribute("aria-label", lang === "ru" ? "switch to English" : "переключить на русский");
   }
-  for (const b of document.querySelectorAll(".langs button")) b.classList.toggle("on", b.dataset.lang === lang);
   updatePlayButton();
   renderStats();
   renderProfiler();
+  updateBadge();
 }
 
 // ------------------------------------------------------------------ state
@@ -100,8 +112,8 @@ async function setupCanvas() {
     ctx2d = canvas.getContext("2d");
     state.mode = "cpu";
     state.view = "2d";
-    document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "cpu"));
-    document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === "2d"));
+    setSeg(el("modeSeg"), "mode", "cpu");
+    setSeg(el("viewSeg"), "view", "2d");
     el("badge").textContent = t("noWebgpu");
     return;
   }
@@ -126,6 +138,37 @@ function resizeCanvas() {
   else if (ctx2d) { canvas.width = w; canvas.height = h; }
 }
 
+// --------------------------------------------------------------- cpu worker
+
+function ensureWorker() {
+  if (cpuWorker) return cpuWorker;
+  cpuWorker = new Worker(new URL(`./lib/wigner_worker.js?v=${REV}`, import.meta.url), { type: "module" });
+  cpuWorker.onmessage = (event) => {
+    const data = event.data;
+    cpuBusy = false;
+    if (data.id !== cpuSeq) return;
+    cpuResult = data;
+  };
+  cpuWorker.onerror = () => { cpuBusy = false; };
+  return cpuWorker;
+}
+
+function requestCPU() {
+  if (cpuBusy) return;
+  cpuBusy = true;
+  cpuSeq += 1;
+  ensureWorker().postMessage({
+    id: cpuSeq,
+    kind: state.kind,
+    alpha: state.alpha,
+    n: state.n,
+    t: state.t,
+    N,
+    grid: state.grid,
+    lim: LIM,
+  });
+}
+
 // --------------------------------------------------------------- rendering
 
 function cameraEye() {
@@ -138,20 +181,25 @@ function cameraEye() {
   ];
 }
 
+function aimCamera() {
+  const lightAz = (state.lightDeg * Math.PI) / 180;
+  if (state.view === "3d") {
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn });
+  } else {
+    bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn });
+  }
+}
+
 function render(now) {
   const psi = buildState();
   lastStats = moments(psi);
 
   const t0 = performance.now();
-  const rho = density(psi);
 
   if (state.mode === "gpu" && bench) {
+    const rho = density(psi);
     bench.setState(Float32Array.from(rho.re), Float32Array.from(rho.im));
-    if (state.view === "3d") {
-      bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1 });
-    } else {
-      bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 2.1, extent: 1 });
-    }
+    aimCamera();
     bench.frame(state.view);
     if (!probeBusy && now - lastProbe > 1200) {
       probeBusy = true;
@@ -173,19 +221,30 @@ function render(now) {
       }).catch(() => { reduceBusy = false; });
     }
   } else {
-    const W = wignerClenshaw(rho.re, rho.im, N, xs, ys, tables);
-    let mn = Infinity, mx = -Infinity, sum = 0, abs = 0;
-    for (let i = 0; i < W.length; i++) {
-      const v = W[i];
-      if (v < mn) mn = v;
-      if (v > mx) mx = v;
-      sum += v; abs += Math.abs(v);
+    requestCPU();
+    if (cpuResult && cpuResult.grid === state.grid) {
+      live = {
+        min: cpuResult.min,
+        max: cpuResult.max,
+        integral: cpuResult.sum * dx * dy,
+        negativity: (cpuResult.abs * dx * dy - 1) / 2,
+      };
+      const W = new Float32Array(cpuResult.W);
+      if (bench) {
+        bench.uploadW(W);
+        aimCamera();
+        bench.frame(state.view, { compute: false });
+      } else {
+        drawFlat2D(W, state.grid, state.grid);
+      }
+      stateMs = cpuResult.ms;
+    } else if (bench) {
+      aimCamera();
+      bench.frame(state.view, { compute: false });
     }
-    live = { min: mn, max: mx, integral: sum * dx * dy, negativity: (abs * dx * dy - 1) / 2 };
-    if (bench) { bench.uploadW(Float32Array.from(W)); bench.frame(state.view); }
-    else drawFlat2D(W, state.grid, state.grid);
   }
-  stateMs = performance.now() - t0;
+
+  if (state.mode !== "cpu" || !cpuResult) stateMs = performance.now() - t0;
 
   renderStats();
   renderFockChart(psi);
@@ -195,7 +254,7 @@ function render(now) {
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
 function colorFor(w) {
   const v = Math.max(-1, Math.min(1, w / 0.32));
-  const a = Math.pow(Math.abs(v), 0.55);
+  const a = Math.pow(Math.abs(v), 0.85);
   const c = v >= 0 ? COLORS.pos : COLORS.neg;
   return COLORS.zero.map((z, i) => Math.round(z + (c[i] - z) * a));
 }
@@ -290,12 +349,34 @@ function updatePlayButton() {
 }
 
 function updateBadge() {
-  el("badge").textContent = `${state.mode === "gpu" ? t("badgeGpu") : t("badgeCpu")} · ${(1000 / Math.max(1, frameMs)).toFixed(0)} fps`;
+  if (!canvas) return;
+  if (!gpu) { el("badge").textContent = t("noWebgpu"); return; }
+  const mode = state.mode === "gpu" ? t("badgeGpu") : t("badgeCpu");
+  const busy = state.mode === "cpu" && !cpuResult ? " · …" : "";
+  el("badge").textContent = `${mode} · ${(1000 / Math.max(1, frameMs)).toFixed(0)} fps${busy}`;
 }
 
 // ------------------------------------------------------------------ loop
 
-let __frames = 0;
+// `rate` is the apparent turn of the pattern in phase space: H = chi n^2 moves
+// a coherent state at 2*chi*<n> radians per unit chi*t, so this converts
+// degrees per second into d(chi t)/dt.
+function advance(dt) {
+  const meanN = Math.max(1, lastStats.mean || 1);
+  const dchi = (((state.rate * Math.PI) / 180) / (2 * meanN)) * dt;
+  let next = state.t + dchi;
+  if (next >= TAU) {
+    if (state.loop) {
+      next = next % TAU;
+    } else {
+      next = TAU;
+      state.playing = false;
+      updatePlayButton();
+    }
+  }
+  state.t = next;
+}
+
 function loop(now) {
   __frames++;
   const delta = lastFrame ? now - lastFrame : 16;
@@ -304,12 +385,10 @@ function loop(now) {
   lastFrame = now;
 
   if (state.playing) {
-    state.t = (state.t + dt * SPEED * state.speed) % (2 * Math.PI);
-    if (!dragging) el("time").value = state.t.toFixed(3);
+    advance(dt);
+    el("time").value = state.t.toFixed(3);
     el("timeOut").textContent = state.t.toFixed(2);
   }
-  if (state.view === "3d" && !dragging) camera.yaw += dt * 5;
-
   render(now);
   updateBadge();
   requestAnimationFrame(loop);
@@ -324,9 +403,7 @@ function setSeg(container, key, value) {
 }
 
 function wireControls() {
-  for (const b of document.querySelectorAll(".langs button")) {
-    b.onclick = () => applyLang(b.dataset.lang);
-  }
+  el("langToggle").onclick = () => applyLang(state.lang === "ru" ? "en" : "ru");
 
   for (const b of document.querySelectorAll("#kindSeg button")) {
     b.onclick = () => {
@@ -334,27 +411,33 @@ function wireControls() {
       setSeg(el("kindSeg"), "kind", state.kind);
       el("alphaRow").hidden = state.kind === "fock";
       el("fockRow").hidden = state.kind !== "fock";
+      cpuResult = null;
     };
   }
 
   el("alpha").oninput = (e) => {
     state.alpha = Number(e.target.value);
     el("alphaOut").textContent = state.alpha.toFixed(2);
+    cpuResult = null;
   };
   el("fockN").oninput = (e) => {
     state.n = Number(e.target.value);
     el("fockOut").textContent = String(state.n);
+    cpuResult = null;
   };
 
   el("play").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
   el("time").oninput = (e) => {
     state.t = Number(e.target.value);
     el("timeOut").textContent = state.t.toFixed(2);
+    cpuResult = null;
   };
 
-  for (const b of document.querySelectorAll("#speedSeg button")) {
-    b.onclick = () => { state.speed = Number(b.dataset.speed); setSeg(el("speedSeg"), "speed", b.dataset.speed); };
-  }
+  el("rate").oninput = (e) => {
+    state.rate = Number(e.target.value);
+    el("rateOut").textContent = String(state.rate);
+  };
+  el("loopOn").onchange = (e) => { state.loop = e.target.checked; };
 
   for (const b of document.querySelectorAll("#viewSeg button")) {
     b.onclick = () => { state.view = b.dataset.view; setSeg(el("viewSeg"), "view", state.view); };
@@ -363,17 +446,28 @@ function wireControls() {
     b.onclick = () => {
       state.mode = b.dataset.mode;
       setSeg(el("modeSeg"), "mode", state.mode);
+      cpuResult = null;
       if (state.mode === "cpu" && state.grid > 192) { state.grid = 128; el("grid").value = "128"; rebuild(); }
     };
   }
   el("grid").onchange = (e) => { state.grid = Number(e.target.value); rebuild(); };
+
+  el("light").oninput = (e) => {
+    state.lightDeg = Number(e.target.value);
+    el("lightOut").textContent = `${state.lightDeg}°`;
+  };
+  el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
 
   el("csv").onclick = exportCSV;
   el("json").onclick = exportJSON;
   el("png").onclick = () => canvasToPNG(canvas, `wigner_${state.kind}_${state.t.toFixed(2)}.png`);
   el("share").onclick = share;
 
-  // drag to orbit, wheel to zoom
+  for (const b of document.querySelectorAll("#tabs button")) {
+    if (b.disabled) continue;
+    b.onclick = () => { state.tab = b.dataset.tab; };
+  }
+
   canvas.addEventListener("pointerdown", (e) => {
     dragging = { x: e.clientX, y: e.clientY, yaw: camera.yaw, pitch: camera.pitch };
     canvas.setPointerCapture(e.pointerId);
@@ -386,7 +480,7 @@ function wireControls() {
       hoverReadout(e);
     }
   });
-  canvas.addEventListener("pointerup", () => { dragging = null; lastInteraction = performance.now(); });
+  canvas.addEventListener("pointerup", () => { dragging = null; });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     camera.dist = Math.max(1.5, Math.min(8, camera.dist * (1 + Math.sign(e.deltaY) * 0.08)));
@@ -416,8 +510,9 @@ function hoverReadout(e) {
 }
 
 function rebuild() {
+  cpuResult = null;
+  makeGrid(state.grid);
   if (gpu && bench) {
-    makeGrid(state.grid);
     bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N });
     bench.setTables(tables);
     bench.setGrid(-LIM, dx, -LIM, dy);
@@ -428,7 +523,6 @@ function rebuild() {
 // ---------------------------------------------------------------- exports
 
 function currentW() {
-  // CPU path already has it; for the GPU path ask for a copy once
   const psi = buildState();
   const rho = density(psi);
   if (state.mode === "cpu" || !bench) {
@@ -489,7 +583,7 @@ async function parityCheck() {
   for (let i = 0; i < G; i++) { xr[i] = -LIMR + i * dr; yr[i] = xr[i]; }
   const tbl = makeTables(ref.N);
 
-  const sample = ref.sample; // stride
+  const sample = ref.sample;
   const idx = [];
   for (let i = 0; i < G; i += sample) idx.push(i);
 
@@ -539,8 +633,6 @@ async function parityCheck() {
     body.innerHTML = rows.map((r) => `<tr><td>${t(r.name)}</td>
       <td class="ok">${r.cpu.toExponential(1)}</td>
       <td class="${r.gpu !== null && r.gpu < 1e-5 ? "ok" : ""}">${r.gpu === null ? "—" : r.gpu.toExponential(1)}</td></tr>`).join("");
-    // one case per idle slot: each CPU pass is ~80 ms and would otherwise
-    // freeze the animation while the table is being filled
     await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 800 }) : setTimeout(r, 30)));
   }
 }
@@ -561,10 +653,16 @@ async function boot() {
   el("fockOut").textContent = String(state.n);
   el("time").value = state.t;
   el("timeOut").textContent = state.t.toFixed(2);
+  el("rate").value = state.rate;
+  el("rateOut").textContent = String(state.rate);
+  el("loopOn").checked = state.loop;
+  el("light").value = state.lightDeg;
+  el("lightOut").textContent = `${state.lightDeg}°`;
+  el("gridOn").checked = state.gridOn;
   el("grid").value = String(state.grid);
+  el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);
   setSeg(el("viewSeg"), "view", state.view);
-  setSeg(el("speedSeg"), "speed", String(state.speed));
   setSeg(el("modeSeg"), "mode", state.mode);
   el("alphaRow").hidden = state.kind === "fock";
   el("fockRow").hidden = state.kind !== "fock";
@@ -574,6 +672,8 @@ async function boot() {
   makeGrid(state.grid);
   wireControls();
   resizeCanvas();
+
+  lastStats = moments(buildState());
 
   window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames };
 
