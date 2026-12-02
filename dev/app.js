@@ -1,9 +1,10 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.0";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.0";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.0";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.0";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.0";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.9.0";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.3";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.3";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.3";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.3";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.3";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.3";
+import { GifWriter } from "./lib/gif.js?v=1.9.3";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -419,6 +420,7 @@ function renderImported() {
   renderProfiler();
   renderCaption();
   renderPeaks();
+  composeRecording(performance.now());
 }
 
 function render(now) {
@@ -484,6 +486,7 @@ function render(now) {
   renderCaption();
   renderPeaks();
   ensureSurface();
+  composeRecording(now);
 }
 
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
@@ -1133,7 +1136,28 @@ function wireControls() {
   };
 
   el("csv").onclick = exportCSV;
-  el("rec").onclick = startRecording;
+  el("recOpen").onclick = () => {
+    const open = el("recPanel").hidden;
+    showRecPanel(open);
+    if (open && !lastRec && !rec) recPanel("idle");
+  };
+  el("recStart").onclick = startRec;
+  el("recStop").onclick = stopRec;
+  el("recVideo").onclick = () => {
+    if (!lastRec || !lastRec.videoBlob) return;
+    const ext = lastRec.mime.startsWith("video/mp4") ? "mp4" : "webm";
+    download(`wigner_${state.kind}_${Math.round(lastRec.seconds)}s.${ext}`, lastRec.videoBlob);
+  };
+  el("recGif").onclick = () => {
+    if (!lastRec || !lastRec.gifBlob) return;
+    download(`wigner_${state.kind}_${Math.round(lastRec.seconds)}s.gif`, lastRec.gifBlob);
+  };
+  el("recDelete").onclick = () => {
+    lastRec = null;
+    recPanel("idle");
+    el("recVideo").textContent = t("recVideo");
+    el("recGif").hidden = true;
+  };
   el("json").onclick = exportJSON;
   el("png").onclick = () => canvasToPNG(
     canvas,
@@ -1310,13 +1334,25 @@ async function exportJSON() {
 
 // ---------------------------------------------------------------- recording
 //
-// MediaRecorder reads the WebGPU canvas itself, so the file is what is on
-// screen: the user can pause, draw the level line, switch the checkerboard on
-// and off, or let the light orbit, and all of it ends up in the video. The
-// canvas is the stage only - the caption and the legend are HTML around it.
-let recorder = null;
+// The recorded frame is the WebGPU canvas plus the caption box, drawn into a
+// 2D canvas every frame; MediaRecorder reads that canvas, so the video says
+// what the page says. The same composite is scaled down and fed to a GIF
+// writer at 10 fps while recording, so the GIF is ready when the user stops -
+// no second pass over a decoded video.
+const REC_FPS = 30;
+const GIF_FPS = 10;
+const GIF_MAX_FRAMES = 150;      // 15 s
+const GIF_WIDTH = 480;
+const REC_MAX_SECONDS = 60;
+
+let rec = null;                  // active session
+let lastRec = null;              // finished file, waiting for download/delete
 let recTicker = 0;
 let recScale = 1;
+const recCanvas = document.createElement("canvas");
+const gifCanvas = document.createElement("canvas");
+let recCtx = null;
+let gifCtx = null;
 
 function videoMime() {
   if (!window.MediaRecorder) return null;
@@ -1330,86 +1366,144 @@ function videoMime() {
   return list.find((m) => MediaRecorder.isTypeSupported(m)) || null;
 }
 
-function renderRecButton(left) {
-  const b = el("rec");
-  if (!b) return;
-  if (left > 0) {
-    b.classList.add("on");
-    b.textContent = `■ ${Math.ceil(left)} s`;
-    b.setAttribute("aria-label", t("recStop"));
-  } else {
-    b.classList.remove("on");
-    b.textContent = t("record");
-    b.removeAttribute("aria-label");
-  }
+function recPanel(state) {
+  el("recIdle").hidden = state !== "idle";
+  el("recLive").hidden = state !== "live";
+  el("recDone").hidden = state !== "done";
+  el("recActions").hidden = state !== "done";
+  el("recOpen").classList.toggle("on", state === "live");
 }
 
-async function startRecording() {
-  if (recorder) {
-    recorder.stop();
-    return;
-  }
+function showRecPanel(open) {
+  el("recPanel").hidden = !open;
+}
+
+function mediaDuration(blob, fallback) {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.onloadedmetadata = () => {
+      const d = v.duration;
+      URL.revokeObjectURL(v.src);
+      resolve(Number.isFinite(d) && d > 0 ? d : fallback);
+    };
+    v.onerror = () => resolve(fallback);
+    v.src = URL.createObjectURL(blob);
+  });
+}
+
+function recFileInfo(blob, seconds) {
+  const mb = (blob.size / 1048576).toFixed(1);
+  return t("recInfo").replace("{mb}", mb).replace("{s}", seconds.toFixed(1));
+}
+
+async function startRec() {
+  if (rec) return;
   if (!canvas || !bench) return;
   const mime = videoMime();
   if (!mime) {
     toast(t("recUnsupported"));
     return;
   }
-  const seconds = Number(el("recDur").value) || 10;
-  const fps = 30;
-  // at least 1280 px wide, at most 2x the window resolution
+  // at least 1280 px wide, at most twice the window resolution
   const cssW = canvas.clientWidth || 900;
   recScale = Math.min(2, Math.max(1, 1280 / cssW));
   resizeCanvas();
-  // the resize reallocates the swap chain; starting the stream immediately
-  // loses the first half second of frames and the file comes out short
+  // the resize reallocates the swap chain; give it a few frames
   await new Promise((resolve) => setTimeout(resolve, 350));
-  if (!recorder && !canvas) return;
-  let stream;
-  try {
-    stream = canvas.captureStream(fps);
-  } catch {
-    toast(t("recUnsupported"));
-    return;
-  }
-  // 0.1 bits per pixel per second is generous for this scene, but the surface
-  // has smooth gradients and dithering noise compresses badly
-  const bits = Math.min(24e6, Math.max(6e6, Math.round(canvas.width * canvas.height * fps * 0.1)));
+  if (!canvas) return;
+
+  const w = canvas.width, h = canvas.height;
+  recCanvas.width = w;
+  recCanvas.height = h;
+  recCtx = recCanvas.getContext("2d", { alpha: false });
+
+  const gw = GIF_WIDTH;
+  const gh = Math.max(2, Math.round((gw * h) / w));
+  gifCanvas.width = gw;
+  gifCanvas.height = gh;
+  gifCtx = gifCanvas.getContext("2d", { alpha: false, willReadFrequently: true });
+
+  // one composite before the stream starts, otherwise the first frame is blank
+  recCtx.drawImage(canvas, 0, 0, w, h);
+  drawCaption(recCtx, w, h, captionLines(), state.theme);
+
+  const stream = recCanvas.captureStream(REC_FPS);
+  const bits = Math.min(24e6, Math.max(6e6, Math.round(w * h * REC_FPS * 0.1)));
   const chunks = [];
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bits });
-  recorder = rec;
-  // the clock starts with the first encoded frames, not with the click: right
-  // after a resize the canvas needs a few frames before the stream is live,
-  // and counting from the click makes the file half a second short
-  let stopAt = 0;
-  rec.ondataavailable = (event) => {
-    if (event.data && event.data.size) chunks.push(event.data);
-    if (!stopAt) {
-      stopAt = performance.now() + seconds * 1000;
-      renderRecButton(seconds);
-    }
+  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bits });
+  const session = {
+    mime, recorder, stream, chunks,
+    started: performance.now(),
+    seconds: 0,
+    gif: new GifWriter(gw, gh, Math.round(100 / GIF_FPS)),
+    gifFrames: 0,
+    gifLast: 0,
+    stopped: false,
+    videoBlob: null,
+    gifBlob: null,
   };
-  rec.onstop = () => {
+  session.gifCtx = gifCtx;
+  rec = session;
+
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size) chunks.push(event.data);
+  };
+  recorder.onstop = async () => {
     clearInterval(recTicker);
     recTicker = 0;
-    recorder = null;
     for (const track of stream.getTracks()) track.stop();
+    session.videoBlob = new Blob(chunks, { type: mime.split(";")[0] });
+    // the encoder drops the first frames while it spins up, so the file is
+    // shorter than the wall clock; take the duration from the file itself
+    session.seconds = await mediaDuration(session.videoBlob, (performance.now() - session.started) / 1000);
+    if (session.gifFrames > 1) {
+      // keep the clip's real length: the loop may have captured fewer frames
+      // than GIF_FPS while the GPU was busy
+      session.gif.delay = Math.max(2, Math.round((session.seconds * 100) / session.gifFrames));
+      session.gifBlob = new Blob([session.gif.finish()], { type: "image/gif" });
+    }
+    rec = null;
     recScale = 1;
     resizeCanvas();
-    const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
-    const blob = new Blob(chunks, { type: mime.split(";")[0] });
-    download(`wigner_${state.kind}_${Math.round(seconds)}s.${ext}`, blob);
-    renderRecButton(0);
-    toast(t("recSaved").replace("{mb}", (blob.size / 1048576).toFixed(1)));
+    lastRec = session;
+    recPanel("done");
+    el("recInfo").textContent = recFileInfo(session.videoBlob, session.seconds);
+    el("recVideo").textContent = `${t("recVideo")} ${(session.videoBlob.size / 1048576).toFixed(1)}`;
+    el("recGif").hidden = !session.gifBlob;
+    if (session.gifBlob) el("recGif").textContent = `GIF ${(session.gifBlob.size / 1048576).toFixed(1)}`;
   };
-  rec.start(250);
-  renderRecButton(seconds);
+
+  recorder.start(250);
+  recPanel("live");
+  el("recTime").textContent = "0.0 s";
   recTicker = setInterval(() => {
-    if (!stopAt) return;
-    const left = (stopAt - performance.now()) / 1000;
-    if (left <= 0) rec.stop();
-    else renderRecButton(left);
-  }, 200);
+    if (!rec) return;
+    const seconds = (performance.now() - rec.started) / 1000;
+    el("recTime").textContent = `${seconds.toFixed(1)} s`;
+    if (seconds >= REC_MAX_SECONDS) stopRec();
+  }, 100);
+}
+
+function stopRec() {
+  if (!rec || rec.stopped) return;
+  rec.stopped = true;
+  rec.recorder.stop();
+}
+
+// Called from render() after the frame is on the WebGPU canvas.
+function composeRecording(now) {
+  if (!rec || rec.stopped || !recCtx) return;
+  const w = recCanvas.width, h = recCanvas.height;
+  recCtx.drawImage(canvas, 0, 0, w, h);
+  drawCaption(recCtx, w, h, captionLines(), state.theme);
+  if (rec.gifFrames < GIF_MAX_FRAMES && now - rec.gifLast >= 1000 / GIF_FPS) {
+    rec.gifLast = now;
+    rec.gifCtx.drawImage(recCanvas, 0, 0, gifCanvas.width, gifCanvas.height);
+    const data = rec.gifCtx.getImageData(0, 0, gifCanvas.width, gifCanvas.height).data;
+    rec.gif.addFrame(data);
+    rec.gifFrames++;
+  }
 }
 
 async function share() {

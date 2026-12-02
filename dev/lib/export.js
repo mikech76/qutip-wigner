@@ -73,31 +73,36 @@ export async function canvasToPNG(canvas, name, lines = [], theme = "dark") {
   const g = out.getContext("2d");
   g.drawImage(bitmap, 0, 0);
 
-  if (lines.length) {
-    const k = out.width / 900;
-    const pad = 8 * k;
-    const margin = 12 * k;
-    const lineH = 16.5 * k;
-    g.font = `${Math.round(11.5 * k)}px "Segoe UI", system-ui, sans-serif`;
-    const w = Math.max(...lines.map((l) => g.measureText(l).width)) + pad * 2;
-    const h = lines.length * lineH + pad * 2;
-    const x = out.width - margin - w;
-    const y = out.height - margin - h;
-    g.beginPath();
-    g.roundRect(x, y, w, h, 8 * k);
-    const pal = theme === "light" ? CARD_LIGHT : CARD_DARK;
-    g.fillStyle = pal.card;
-    g.fill();
-    g.strokeStyle = pal.border;
-    g.stroke();
-    g.textBaseline = "top";
-    lines.forEach((line, i) => {
-      g.fillStyle = i === 0 ? pal.head : pal.body;
-      g.fillText(line, x + pad, y + pad + i * lineH);
-    });
-  }
+  drawCaption(g, out.width, out.height, lines, theme);
 
   out.toBlob((blob) => { if (blob) download(name, blob); }, "image/png");
+}
+
+// The caption box shared by the PNG export and the video recorder, so the file
+// and the screen agree.
+export function drawCaption(g, width, height, lines, theme = "dark") {
+  if (!lines || !lines.length) return;
+  const k = width / 900;
+  const pad = 8 * k;
+  const margin = 12 * k;
+  const lineH = 16.5 * k;
+  g.font = `${Math.round(11.5 * k)}px "Segoe UI", system-ui, sans-serif`;
+  const w = Math.max(...lines.map((l) => g.measureText(l).width)) + pad * 2;
+  const h = lines.length * lineH + pad * 2;
+  const x = width - margin - w;
+  const y = height - margin - h;
+  g.beginPath();
+  g.roundRect(x, y, w, h, 8 * k);
+  const pal = theme === "light" ? CARD_LIGHT : CARD_DARK;
+  g.fillStyle = pal.card;
+  g.fill();
+  g.strokeStyle = pal.border;
+  g.stroke();
+  g.textBaseline = "top";
+  lines.forEach((line, i) => {
+    g.fillStyle = i === 0 ? pal.head : pal.body;
+    g.fillText(line, x + pad, y + pad + i * lineH);
+  });
 }
 
 // Marching squares over the W grid; the result is a small vector file that

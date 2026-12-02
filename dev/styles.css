@@ -391,17 +391,72 @@ button.icon.on { background: var(--accent); color: #14100a; border-color: var(--
 }
 .buttons button:hover { border-color: var(--accent); }
 .buttons button.primary { background: var(--accent); color: #14100a; border-color: var(--accent); font-weight: 600; }
-.recRow select {
-  flex: 0 0 86px;
+.recDock {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.recIcon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0;
+}
+.recIcon:hover { border-color: var(--accent); }
+.recIcon.on { background: #d63b3b; border-color: #d63b3b; color: #fff; }
+.recPanel {
+  width: 218px;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.3);
+  text-align: left;
+}
+.recPanel button {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
   background: var(--panel2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 6px 8px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
+  cursor: pointer;
 }
-#rec.on { background: #d63b3b; border-color: #d63b3b; color: #fff; font-weight: 600; }
+.recPanel button:hover { border-color: var(--accent); }
+.recPanel .recStart {
+  width: 100%;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #14100a;
+  font-weight: 600;
+}
+.recLive { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.recLive button { flex: 0 0 auto; }
+.recDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e14b4b;
+  animation: recPulse 1s infinite;
+}
+@keyframes recPulse { 50% { opacity: 0.25; } }
+.recDone { font-size: 12px; color: var(--muted); }
+.recActions { display: flex; gap: 6px; }
+.recActions button { flex: 1; }
 
 .stats {
   display: grid;

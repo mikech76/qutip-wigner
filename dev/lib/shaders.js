@@ -211,11 +211,11 @@ fn shade(i: VSOut) -> vec3<f32> {
   let v = normalize(C.eye.xyz - i.world);
   let diff = max(dot(n, l), 0.0);
   let h = normalize(l + v);
-  let spec = pow(max(dot(n, h), 0.0), 56.0);
+  let spec = pow(max(dot(n, h), 0.0), 18.0);
   let base = colorFor(i.value, C.misc.w);
   let fill = max(dot(n, normalize(vec3<f32>(-l.x, -l.y, 0.5))), 0.0) * 0.18;
   let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  var c = base * (0.22 + 0.78 * diff + fill) + vec3<f32>(spec * 0.7) + base * rim * 0.35;
+  var c = base * (0.22 + 0.78 * diff + fill) + vec3<f32>(spec * 0.26) + base * rim * 0.35;
 
   // checkerboard painted on the surface: it deforms with the plate, so it is a
   // grid in phase space rather than one on the screen
