@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.5.0";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.5.0";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.5.0";
-import { strings, detectLang } from "./lib/i18n.js?v=1.5.0";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.5.0";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.5.0";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.5.1";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.5.1";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.5.1";
+import { strings, detectLang } from "./lib/i18n.js?v=1.5.1";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.5.1";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.5.1";
 
 const N = 40;
 const LIM = 5.5;
@@ -615,7 +615,7 @@ function stageLabel() {
 
 // The same three lines end up on the page and inside the exported PNG.
 function captionLines() {
-  const kindKey = state.kind === "cat" ? "kindCat" : state.kind === "fock" ? "kindFock" : "kindCoherent";
+  const kindKey = state.kind === "cat" ? "kindCatLong" : state.kind === "fock" ? "kindFock" : "kindCoherent";
   const param = state.kind === "fock" ? `n = ${state.n}` : `α = ${state.alpha.toFixed(2)}`;
   const stage = stageLabel();
   return [
