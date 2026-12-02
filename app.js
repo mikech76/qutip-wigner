@@ -942,13 +942,16 @@ function updateBadge() {
 // `rate` is the apparent turn of the pattern in phase space: H = chi n^2 moves
 // a coherent state at 2*chi*<n> radians per unit chi*t, so this converts
 // degrees per second into d(chi t)/dt.
-// How fast the pattern at the surface actually turns, in radians per unit of
-// chi*t. For a displaced blob the lobes go at 2*<n>, but what the eye follows
-// on a squeezed state is the interference grating, which goes faster the wider
-// the photon distribution is: measured against qutip, the apparent rotation is
-// 716 deg/unit for the cat (2*<n> = 12.5 rad) and 850..1100 for r = 1.5
-// (2*<n> = 9.1 rad). 2*(<n> + sd(n)/2) lands within 10% of both. The animation
-// speed and the checkerboard angle both use it, so they stay in step.
+// How fast the pattern turns, in radians per unit of chi*t, and what the
+// checkerboard follows. The lobes of a displaced state go at 2*<n>, but the
+// interference fringes - the thing the eye tracks, and the only thing a
+// squeezed state has - go faster the wider the photon distribution is:
+// measured against qutip, the apparent rotation is 716 deg/unit for the cat
+// (2*<n> = 12.5 rad) and 850..1100 for r = 1.5 (2*<n> = 9.1 rad).
+// 2*(<n> + sd(n)/2) lands within 10% of both. The animation speed and the
+// checkerboard both use it, so every state turns at a comparable pace and the
+// grid stays with the fringes (the envelope of a squeezed state shears instead
+// of rotating, so no single grid angle can follow that too).
 function patternTurn() {
   const mean = Number.isFinite(lastStats.mean) ? lastStats.mean : 0;
   const sd = Number.isFinite(lastStats.variance) ? Math.sqrt(Math.max(0, lastStats.variance)) : 0;
@@ -1514,7 +1517,7 @@ async function boot() {
 
   if (!cfg.grid && state.mode === "gpu") await autoTuneGrid();
 
-  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
+  window.__app = { state, buildState, density, checkerAngle: () => (-patternTurn() * state.t) % Math.PI, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
