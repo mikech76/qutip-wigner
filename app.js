@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.4.2";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.4.2";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.4.2";
-import { strings, detectLang } from "./lib/i18n.js?v=1.4.2";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.4.2";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.4.2";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.4.4";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.4.4";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.4.4";
+import { strings, detectLang } from "./lib/i18n.js?v=1.4.4";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.4.4";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.4.4";
 
 const N = 40;
 const LIM = 5.5;
@@ -883,12 +883,29 @@ function wireControls() {
   }
 
   let downAt = null;
+  const pointers = new Map();
+  let pinch = null;
+
   canvas.addEventListener("pointerdown", (e) => {
-    downAt = { x: e.clientX, y: e.clientY };
-    dragging = { x: e.clientX, y: e.clientY, yaw: camera.yaw, pitch: camera.pitch };
-    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+    if (pointers.size === 1) {
+      downAt = { x: e.clientX, y: e.clientY };
+      dragging = { x: e.clientX, y: e.clientY, yaw: camera.yaw, pitch: camera.pitch };
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), camDist: camera.dist };
+      dragging = null;
+    }
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      camera.dist = Math.max(0.35, Math.min(8, pinch.camDist * (pinch.dist / Math.max(1, d))));
+      return;
+    }
     if (dragging) {
       camera.yaw = dragging.yaw - (e.clientX - dragging.x) * 0.35;
       camera.pitch = Math.max(-85, Math.min(85, dragging.pitch + (e.clientY - dragging.y) * 0.3));
@@ -918,7 +935,13 @@ function wireControls() {
     state.isoOn = false;
     el("slice").style.display = "none";
   });
-  canvas.addEventListener("pointerup", () => { dragging = null; });
+  const endPointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size === 0) dragging = null;
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
   canvas.addEventListener("click", async (e) => {
     if (state.view !== "3d" || !state.peaks) return;
     if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) return;
@@ -1114,7 +1137,8 @@ async function boot() {
   Object.assign(state, rest);
   if (play !== undefined) state.playing = play;
   if (!cfg.lang) state.lang = detectLang();
-  state.theme = cfg.theme || localStorage.getItem("theme") || "dark";
+  const phone = window.matchMedia("(max-width: 700px)").matches;
+  state.theme = cfg.theme || localStorage.getItem("theme") || (phone ? "light" : "dark");
 
   applyLang(state.lang);
   el("alpha").value = state.alpha;
@@ -1154,7 +1178,7 @@ async function boot() {
 
   lastStats = moments(buildState());
 
-  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen };
+  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);

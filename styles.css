@@ -108,6 +108,13 @@ main {
   display: block;
 }
 
+/* a finger on the canvas must orbit the figure, not zoom the page */
+.canvasHost canvas {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .stage::after {
   content: "";
   position: absolute;
