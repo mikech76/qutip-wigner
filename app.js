@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.8";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.8";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.8";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.8";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.8";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.8";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.9";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.9";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.9";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.9";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.9";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.9";
 
 const N = 40;
 const LIM = 5.5;
@@ -803,6 +803,24 @@ async function parityCheck() {
   }
 }
 
+// HTML itself is cached by the host for a few minutes, so a stale page may
+// still point at an old rev. Ask for the current one and offer a reload.
+async function checkVersion() {
+  try {
+    const res = await fetch("version.json", { cache: "no-store" });
+    const data = await res.json();
+    if (data.rev && data.rev !== REV) {
+      const bar = document.createElement("button");
+      bar.className = "reload";
+      bar.innerHTML = `${t("newVersion")} <b>${data.rev}</b>`;
+      bar.onclick = () => location.reload();
+      document.body.appendChild(bar);
+    }
+  } catch {
+    /* offline, or the file is not there */
+  }
+}
+
 // ------------------------------------------------------------------ boot
 
 async function boot() {
@@ -852,6 +870,7 @@ async function boot() {
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
+  setTimeout(checkVersion, 1200);
 }
 
 boot();

@@ -421,3 +421,22 @@ body.light .peak { border-color: rgba(196, 106, 20, 0.95); background: rgba(196,
 body.light .peak.neg { border-color: rgba(47, 116, 208, 0.95); background: rgba(47, 116, 208, 0.12); }
 body.light .seg button.on,
 body.light .buttons button.primary { color: #fff; }
+
+/* version toast */
+.reload {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  background: var(--accent);
+  color: #14100a;
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  z-index: 50;
+}
