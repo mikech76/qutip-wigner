@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.3.5";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.3.5";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.3.5";
-import { strings, detectLang } from "./lib/i18n.js?v=1.3.5";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.3.5";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.3.5";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.4.2";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.4.2";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.4.2";
+import { strings, detectLang } from "./lib/i18n.js?v=1.4.2";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.4.2";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.4.2";
 
 const N = 40;
 const LIM = 5.5;
@@ -321,29 +321,81 @@ function drawFlat2D(W, nx, ny) {
 
 // ------------------------------------------------------------------ panel
 
-// Local extrema of the W grid, thinned so labels do not pile up.
-function findPeaks(W, G) {
-  const out = [];
-  for (let y = 1; y < G - 1; y++) {
-    for (let x = 1; x < G - 1; x++) {
-      const v = W[y * G + x];
-      if (Math.abs(v) < 0.06) continue;
-      let high = true, low = true;
-      for (let dy = -1; dy <= 1 && (high || low); dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (!dx && !dy) continue;
-          const n = W[(y + dy) * G + x + dx];
-          if (n > v) high = false;
-          if (n < v) low = false;
-        }
-      }
-      if (high || low) out.push({ x: (x / (G - 1) - 0.5) * 2, y: (y / (G - 1) - 0.5) * 2, v });
+// Topographic prominence: a bump on the flank of a taller one merges with it
+// when the level drops, so only the top of each massif survives. Two peaks
+// separated by a deep dip stay separate even if one is much lower.
+function prominent(W, G, sign) {
+  const N = G * G;
+  const order = new Array(N);
+  for (let i = 0; i < N; i++) order[i] = i;
+  order.sort((a, b) => sign * W[b] - sign * W[a]);
+
+  const parent = new Int32Array(N).fill(-1);
+  const peakIdx = new Int32Array(N);
+  const peakVal = new Float64Array(N);
+  const prom = new Float64Array(N);
+  const find = (a) => {
+    while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
+    return a;
+  };
+
+  let last = 0;
+  for (const idx of order) {
+    parent[idx] = idx;
+    peakIdx[idx] = idx;
+    peakVal[idx] = sign * W[idx];
+    last = sign * W[idx];
+    const x = idx % G, y = (idx / G) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= G || ny >= G) continue;
+      const j = ny * G + nx;
+      if (parent[j] === -1) continue;
+      const a = find(idx), b = find(j);
+      if (a === b) continue;
+      const hi = peakVal[a] >= peakVal[b] ? a : b;
+      const lo = hi === a ? b : a;
+      prom[peakIdx[lo]] = peakVal[lo] - sign * W[idx];
+      parent[lo] = hi;
+      if (peakVal[lo] > peakVal[hi]) { peakVal[hi] = peakVal[lo]; peakIdx[hi] = peakIdx[lo]; }
     }
   }
-  out.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+  let maxV = -Infinity, maxI = 0;
+  for (let i = 0; i < N; i++) { const v = sign * W[i]; if (v > maxV) { maxV = v; maxI = i; } }
+  prom[maxI] = maxV - last;
+
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    if (prom[i] <= 0) continue;
+    const x = i % G, y = (i / G) | 0;
+    if (x < 1 || y < 1 || x >= G - 1 || y >= G - 1) continue;
+    const v = sign * W[i];
+    let isMax = true;
+    for (let dy = -1; dy <= 1 && isMax; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        if (sign * W[(y + dy) * G + x + dx] > v) { isMax = false; break; }
+      }
+    }
+    if (isMax) out.push({ ix: x, iy: y, v: W[i], prom: prom[i] });
+  }
+  return out;
+}
+
+function findPeaks(W, G) {
+  let maxAbs = 0;
+  for (let i = 0; i < W.length; i++) maxAbs = Math.max(maxAbs, Math.abs(W[i]));
+  const threshold = maxAbs * 0.08;
+
+  const all = [...prominent(W, G, 1), ...prominent(W, G, -1)]
+    .filter((c) => c.prom > threshold)
+    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+
   const kept = [];
-  for (const p of out) {
-    if (kept.every((q) => Math.hypot(q.x - p.x, q.y - p.y) > 0.08)) kept.push(p);
+  for (const c of all) {
+    const x = ((c.ix / (G - 1)) - 0.5) * 2;
+    const y = ((c.iy / (G - 1)) - 0.5) * 2;
+    if (kept.every((q) => Math.hypot(q.x - x, q.y - y) > 0.08)) kept.push({ x, y, v: c.v });
     if (kept.length >= 14) break;
   }
   return kept;
