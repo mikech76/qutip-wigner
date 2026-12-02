@@ -217,10 +217,12 @@ fn shade(i: VSOut) -> vec3<f32> {
   let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
   var c = base * (0.22 + 0.78 * diff + fill) + vec3<f32>(spec * 0.7) + base * rim * 0.35;
 
-  // checkerboard painted on the surface: it deforms with the plate, so it
-  // turns with the figure instead of sitting still on the screen
+  // checkerboard painted on the surface: it deforms with the plate, so it is a
+  // grid in phase space rather than one on the screen
   if (C.misc.z > 0.5) {
-    // the checker turns with the state: its angle is 2*<n>*chi*t
+    // fixed: under H = chi*n^2 the figures shear (each photon number turns at
+    // 2*chi*n), they do not rotate rigidly, so a turning grid would lie. The
+    // angle stays in the uniform for experiments and is 0 from the app.
     let a = C.mesh.z;
     let ca = cos(a);
     let sa = sin(a);

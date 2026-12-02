@@ -98,7 +98,8 @@ find the extrema, take a figure.
 ## Also in the page
 
 - 3D surface with orbit, zoom, transparency, and a light that can orbit on its own
-- a checkerboard that co-rotates with the phase, and a size slider
+- a checkerboard fixed in phase space, with a size slider; the figures shear under
+  `H = chi n^2` rather than rotate rigidly, so a turning grid would be misleading
 - a level line that follows the cursor, like a contour on a map
 - local extrema with values, picked by topographic prominence, so a bump on the
   shoulder of a taller one is not marked
