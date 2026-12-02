@@ -1,0 +1,23 @@
+Wigner bench — a browser demo of the Wigner function.
+Author: Mikech76 — https://github.com/mikech76/qutip-wigner
+
+This project is MIT licensed (see LICENSE.txt). It also contains a port of an
+algorithm from QuTiP, which stays under its own licence:
+
+  lib/wigner.js and the COMPUTE shader in lib/shaders.js are a port of the
+  Clenshaw recursion in qutip/wigner.py (_wigner_clenshaw, _wig_laguerre_val).
+
+  QuTiP: Quantum Toolbox in Python
+  Copyright (c) 2011 and later, QuTiP developers and contributors.
+  BSD-3-Clause licence.
+  https://github.com/qutip/qutip
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the copyright notice, this list of
+  conditions and the disclaimer are retained. Neither the name of the QuTiP
+  project nor the names of its contributors may be used to endorse or promote
+  products derived from this software without specific prior written
+  permission.
+
+The reference values in ref/qutip_ref.json were produced with qutip 5.3.1 and
+are redistributed under the same BSD-3-Clause terms.

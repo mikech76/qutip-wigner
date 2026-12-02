@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.2";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.2";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.2";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.2";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.2";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.2";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-03.7";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-03.7";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-03.7";
+import { strings, detectLang } from "./lib/i18n.js?v=2026-12-03.7";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-03.7";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-03.7";
 
 const N = 40;
 const LIM = 5.5;
@@ -25,6 +25,7 @@ const state = {
   gridOn: false,
   caption: true,
   peaks: false,
+  theme: "dark",
   lang: "en",
   tab: "wigner",
 };
@@ -67,6 +68,18 @@ let cpuResult = null;
 let cpuSeq = 0;
 
 // ---------------------------------------------------------------- language
+
+function applyTheme(theme) {
+  state.theme = theme;
+  localStorage.setItem("theme", theme);
+  document.body.classList.toggle("light", theme === "light");
+  const button = el("themeToggle");
+  if (button) {
+    button.innerHTML = theme === "light" ? "&#9728;" : "&#9789;";
+    button.setAttribute("aria-label", theme === "light" ? "dark theme" : "light theme");
+  }
+  if (bench) bench.setTheme(theme === "light");
+}
 
 function applyLang(lang) {
   state.lang = lang;
@@ -395,6 +408,7 @@ function captionLines() {
     `W(x,p) · ${t(kindKey)}, ${param}`,
     `χt = ${state.t.toFixed(3)} (${(state.t / Math.PI).toFixed(2)}π) · ${state.grid}² · N = ${N}`,
     `${stage ? stage + " · " : ""}⟨n⟩ = ${lastStats.mean.toFixed(2)} · negativity = ${live.negativity.toFixed(3)}`,
+    "Mikech76 · MIT · mikech76.github.io/qutip-wigner",
   ];
 }
 
@@ -528,6 +542,7 @@ function setSeg(container, key, value) {
 
 function wireControls() {
   el("langToggle").onclick = () => applyLang(state.lang === "ru" ? "en" : "ru");
+  el("themeToggle").onclick = () => applyTheme(state.theme === "light" ? "dark" : "light");
 
   for (const b of document.querySelectorAll("#kindSeg button")) {
     b.onclick = () => {
@@ -605,6 +620,7 @@ function wireControls() {
     canvas,
     `wigner_${state.kind}_${state.t.toFixed(2)}.png`,
     state.caption ? captionLines() : [],
+    state.theme,
   );
   el("share").onclick = share;
 
@@ -790,6 +806,7 @@ async function boot() {
   Object.assign(state, rest);
   if (play !== undefined) state.playing = play;
   if (!cfg.lang) state.lang = detectLang();
+  state.theme = cfg.theme || localStorage.getItem("theme") || "dark";
 
   applyLang(state.lang);
   el("alpha").value = state.alpha;
@@ -815,7 +832,9 @@ async function boot() {
   el("fockRow").hidden = state.kind !== "fock";
   updatePlayButton();
 
+  applyTheme(state.theme);
   await setupCanvas();
+  applyTheme(state.theme);
   makeGrid(state.grid);
   wireControls();
   resizeCanvas();

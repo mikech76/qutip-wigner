@@ -48,6 +48,8 @@ h1 {
   font-size: 14px;
 }
 
+.tools { display: flex; gap: 8px; }
+
 .lang {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -389,3 +391,33 @@ table.parity td.ok { color: #6fdc8c; }
   display: none;
 }
 .peak:hover span { display: block; }
+
+/* ---------------------------------------------------------------- light theme */
+body.light {
+  --bg: #eef2f8;
+  --panel: #ffffff;
+  --panel2: #f3f6fb;
+  --line: #d3dbe8;
+  --ink: #101722;
+  --muted: #5a6578;
+  --pos: #d9741c;
+  --neg: #2f74d0;
+  --accent: #c46a14;
+}
+body.light .stage { background: #dce4f0; }
+body.light .stage::after {
+  background: radial-gradient(ellipse at 50% 45%, transparent 50%, rgba(255, 255, 255, 0.5) 100%);
+}
+body.light .badge,
+body.light .readout,
+body.light .caption,
+body.light .peak span {
+  background: rgba(255, 255, 255, 0.86);
+}
+body.light .legend .bar {
+  background: linear-gradient(90deg, #1a5cc4, #f7f9fc 50%, #dd6a12);
+}
+body.light .peak { border-color: rgba(196, 106, 20, 0.95); background: rgba(196, 106, 20, 0.12); }
+body.light .peak.neg { border-color: rgba(47, 116, 208, 0.95); background: rgba(47, 116, 208, 0.12); }
+body.light .seg button.on,
+body.light .buttons button.primary { color: #fff; }
