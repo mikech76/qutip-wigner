@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=2026-12-04.1";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=2026-12-04.1";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=2026-12-04.1";
-import { strings, detectLang } from "./lib/i18n.js?v=2026-12-04.1";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=2026-12-04.1";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=2026-12-04.1";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.0.7";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.0.7";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.0.7";
+import { strings, detectLang } from "./lib/i18n.js?v=1.0.7";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.0.7";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.0.7";
 
 const N = 40;
 const LIM = 5.5;
@@ -27,6 +27,9 @@ const state = {
   peaks: false,
   theme: "dark",
   opacity: 1,
+  checkerCells: 7,
+  iso: 0,
+  isoOn: false,
   lang: "en",
   tab: "wigner",
 };
@@ -60,9 +63,10 @@ let lastReduce = 0;
 let lastStats = { mean: 0, variance: 0, norm: 1 };
 
 let peaks = [];
-let peakW = null;
+let surfaceW = null;
 let peakKey = "";
 let peakBusy = false;
+let peakScreen = [];
 
 let cpuWorker = null;
 let cpuBusy = false;
@@ -154,6 +158,7 @@ function buildBench() {
   bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N, mesh: meshFor(state.grid) });
   bench.setTables(tables);
   bench.setGrid(-LIM, dx, -LIM, dy);
+  bench.setTheme(state.theme === "light");
   resizeCanvas();
 }
 
@@ -213,7 +218,7 @@ function cameraEye() {
 function aimCamera() {
   const lightAz = (state.lightDeg * Math.PI) / 180;
   if (state.view === "3d") {
-    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (2 * lastStats.mean * state.t) % Math.PI });
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: (2 * lastStats.mean * state.t) % Math.PI, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0 });
   } else {
     bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: 1 });
   }
@@ -280,7 +285,7 @@ function render(now) {
   renderProfiler();
   renderCaption();
   renderPeaks();
-  updatePeaks();
+  ensureSurface();
 }
 
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
@@ -343,17 +348,22 @@ function findPeaks(W, G) {
   return kept;
 }
 
-async function updatePeaks() {
-  // extrema are only useful on a still frame: while the state evolves the
-  // points would lag behind the surface by a readback
-  if (!state.peaks || state.playing || dragging || state.view !== "3d" || !bench) return;
-  const key = `${state.kind}|${state.alpha}|${state.n}|${state.t.toFixed(4)}|${state.grid}`;
+// One readback per still frame gives both the extrema and the height the
+// cursor is over. While the state moves there is nothing stable to show.
+async function ensureSurface() {
+  if (state.playing || dragging || state.view !== "3d" || !bench) {
+    if (peaks.length) peaks = [];
+    if (surfaceW) surfaceW = null;
+    peakKey = "";
+    return;
+  }
+  const key = `${state.peaks}|${state.kind}|${state.alpha}|${state.n}|${state.t.toFixed(4)}|${state.grid}`;
   if (key === peakKey || peakBusy) return;
   peakBusy = true;
   try {
     const W = state.mode === "cpu" && cpuResult ? new Float32Array(cpuResult.W) : await bench.readback();
-    peakW = W;
-    peaks = findPeaks(W, state.grid);
+    surfaceW = W;
+    peaks = state.peaks ? findPeaks(W, state.grid) : [];
     peakKey = key;
   } catch {
     /* a readback can race with the reduction; try again next frame */
@@ -362,10 +372,79 @@ async function updatePeaks() {
   }
 }
 
+const vnorm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function heightAt(x, y) {
+  if (!surfaceW) return null;
+  if (x < -1 || x > 1 || y < -1 || y > 1) return null;
+  const f = ((x + 1) / 2) * (state.grid - 1);
+  const g = ((y + 1) / 2) * (state.grid - 1);
+  const x0 = Math.floor(f), y0 = Math.floor(g);
+  const x1 = Math.min(x0 + 1, state.grid - 1), y1 = Math.min(y0 + 1, state.grid - 1);
+  const tx = f - x0, ty = g - y0;
+  const a = surfaceW[y0 * state.grid + x0], b = surfaceW[y0 * state.grid + x1];
+  const c = surfaceW[y1 * state.grid + x0], d = surfaceW[y1 * state.grid + x1];
+  const w = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+  return { h: w * 1.75, w };
+}
+
+// Where on the surface is the cursor? March the ray and look for the crossing.
+function pickSurface(clientX, clientY) {
+  if (!surfaceW) return null;
+  const rect = canvas.getBoundingClientRect();
+  const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+  const eye = cameraEye();
+  const fwd = vnorm([-eye[0], -eye[1], -eye[2]]);
+  const right = vnorm(vcross(fwd, [0, 0, 1]));
+  const up = vcross(right, fwd);
+  const th = Math.tan(0.85 / 2);
+  const aspect = rect.width / Math.max(1, rect.height);
+  const dir = vnorm([
+    fwd[0] + right[0] * ndcX * th * aspect + up[0] * ndcY * th,
+    fwd[1] + right[1] * ndcX * th * aspect + up[1] * ndcY * th,
+    fwd[2] + right[2] * ndcX * th * aspect + up[2] * ndcY * th,
+  ]);
+
+  let prev = null;
+  for (let i = 0; i <= 240; i++) {
+    const tt = 0.2 + (i / 240) * 10;
+    const x = eye[0] + dir[0] * tt;
+    const y = eye[1] + dir[1] * tt;
+    const z = eye[2] + dir[2] * tt;
+    const s = heightAt(x, y);
+    if (!s) { prev = null; continue; }
+    const diff = z - s.h;
+    if (prev && prev.diff > 0 && diff <= 0) {
+      const f = prev.diff / (prev.diff - diff);
+      const hx = prev.x + (x - prev.x) * f;
+      const hy = prev.y + (y - prev.y) * f;
+      const sh = heightAt(hx, hy);
+      return { x: hx, y: hy, w: sh ? sh.w : 0 };
+    }
+    prev = { x, y, diff };
+  }
+  return null;
+}
+
+function peakCopy(p) {
+  return `W = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} alpha=${state.alpha.toFixed(2)}, grid ${state.grid}, N ${N}`;
+}
+
+let toastTimer = null;
+function toast(text) {
+  const node = el("toast");
+  node.textContent = text;
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.hidden = true; }, 1400);
+}
+
 // March from the eye to the point; if the surface is above the ray anywhere in
 // between, the peak is behind a hump and its marker would float in the air.
 function peakVisible(p) {
-  if (!peakW) return true;
+  if (!surfaceW) return true;
   const eye = cameraEye();
   const z = p.v * 1.75;
   const steps = 48;
@@ -377,7 +456,7 @@ function peakVisible(p) {
     if (x <= -1 || x >= 1 || y <= -1 || y >= 1) continue;
     const gx = Math.round((x / 2 + 0.5) * (state.grid - 1));
     const gy = Math.round((y / 2 + 0.5) * (state.grid - 1));
-    const h = peakW[gy * state.grid + gx] * 1.75;
+    const h = surfaceW[gy * state.grid + gx] * 1.75;
     if (h > zr + 0.02) return false;
   }
   return true;
@@ -386,34 +465,58 @@ function peakVisible(p) {
 // Same matrices the renderer uses, so markers sit on the surface.
 let peaksKey = "";
 
+function projectPeak(p) {
+  const rect = canvas.getBoundingClientRect();
+  const vp = mul(perspective(0.85, rect.width / Math.max(1, rect.height), 0.05, 60), lookAt(cameraEye(), [0, 0, 0], [0, 0, 1]));
+  const z = p.v * 1.75;
+  const cx = vp[0] * p.x + vp[4] * p.y + vp[8] * z + vp[12];
+  const cy = vp[1] * p.x + vp[5] * p.y + vp[9] * z + vp[13];
+  const cw = vp[3] * p.x + vp[7] * p.y + vp[11] * z + vp[15];
+  if (cw <= 0.001) return null;
+  const sx = (cx / cw * 0.5 + 0.5) * rect.width;
+  const sy = (1 - (cy / cw * 0.5 + 0.5)) * rect.height;
+  if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) return null;
+  return { sx, sy };
+}
+
 function renderPeaks() {
   const host = el("peaks");
   if (!state.peaks || state.view !== "3d" || !peaks.length || state.playing || dragging) {
     if (host.childElementCount) { host.innerHTML = ""; peaksKey = ""; }
+    peakScreen = [];
     return;
   }
   const rect = canvas.getBoundingClientRect();
-  const key = `${peaks.length}|${peaks[0].v.toFixed(4)}|${camera.yaw.toFixed(2)}|${camera.pitch.toFixed(2)}|${camera.dist.toFixed(2)}|${rect.width}|${rect.height}`;
-  if (key === peaksKey) return;
-  peaksKey = key;
-  const eye = cameraEye();
-  const vp = mul(perspective(0.85, rect.width / Math.max(1, rect.height), 0.05, 60), lookAt(eye, [0, 0, 0], [0, 0, 1]));
-  const parts = [];
-  for (const p of peaks) {
-    const z = p.v * 1.75;
-    const cx = vp[0] * p.x + vp[4] * p.y + vp[8] * z + vp[12];
-    const cy = vp[1] * p.x + vp[5] * p.y + vp[9] * z + vp[13];
-    const cw = vp[3] * p.x + vp[7] * p.y + vp[11] * z + vp[15];
-    if (cw <= 0.001) continue;
-    const sx = (cx / cw * 0.5 + 0.5) * rect.width;
-    const sy = (1 - (cy / cw * 0.5 + 0.5)) * rect.height;
-    if (sx < 0 || sy < 0 || sx > rect.width || sy > rect.height) continue;
-    if (!peakVisible(p)) continue;
-    const cls = p.v < 0 ? "peak neg" : "peak";
-    const copy = `W = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} alpha=${state.alpha.toFixed(2)}, grid ${state.grid}, N ${N}`;
-    parts.push(`<div class="${cls}" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>W = ${p.v.toFixed(3)}</span></div>`);
+  const key = `${peaks.length}|${peaks[0].v.toFixed(4)}|${camera.yaw.toFixed(2)}|${camera.pitch.toFixed(2)}|${camera.dist.toFixed(2)}|${rect.width}|${rect.height}}`;
+  if (key !== peaksKey) {
+    peaksKey = key;
+    const parts = [];
+    peakScreen = [];
+    peaks.forEach((p, i) => {
+      const at = projectPeak(p);
+      if (!at) return;
+      if (!peakVisible(p)) return;
+      peakScreen.push({ i, x: at.sx, y: at.sy });
+      const cls = p.v < 0 ? "peak neg" : "peak";
+      const copy = peakCopy(p);
+      parts.push(`<div class="${cls}" style="left:${at.sx.toFixed(1)}px;top:${at.sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>W = ${p.v.toFixed(3)}</span></div>`);
+    });
+    host.innerHTML = parts.join("");
   }
-  host.innerHTML = parts.join("");
+}
+
+// nearest marker within ~4 dot diameters, so aiming is not pixel hunting
+function hitPeak(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  let best = -1;
+  let bestD = 46;
+  for (const p of peakScreen) {
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bestD) { bestD = d; best = p.i; }
+  }
+  return best;
 }
 
 function stageLabel() {
@@ -634,19 +737,13 @@ function wireControls() {
   };
   el("gridOn").onchange = (e) => { state.gridOn = e.target.checked; };
   el("captionOn").onchange = (e) => { state.caption = e.target.checked; captionCache = ""; };
-  el("peaks").addEventListener("click", async (e) => {
-    const node = e.target.closest(".peak");
-    if (!node) return;
-    try {
-      await navigator.clipboard.writeText(node.dataset.copy);
-      node.classList.add("copied");
-      setTimeout(() => node.classList.remove("copied"), 900);
-    } catch { /* clipboard blocked */ }
-  });
-
   el("opacity").oninput = (e) => {
     state.opacity = Number(e.target.value) / 100;
     el("opacityOut").textContent = `${e.target.value}%`;
+  };
+  el("checkerCells").oninput = (e) => {
+    state.checkerCells = Number(e.target.value);
+    el("checkerOut").textContent = e.target.value;
   };
   el("peaksOn").onchange = (e) => {
     state.peaks = e.target.checked;
@@ -678,11 +775,42 @@ function wireControls() {
     if (dragging) {
       camera.yaw = dragging.yaw - (e.clientX - dragging.x) * 0.35;
       camera.pitch = Math.max(-85, Math.min(85, dragging.pitch + (e.clientY - dragging.y) * 0.3));
-    } else if (state.view === "2d") {
-      hoverReadout(e);
+      return;
+    }
+    if (state.view === "2d") { hoverReadout(e); return; }
+
+    if (!state.playing && surfaceW) {
+      const hit = pickSurface(e.clientX, e.clientY);
+      const tip = el("slice");
+      if (hit) {
+        state.iso = hit.w;
+        state.isoOn = true;
+        tip.style.display = "block";
+        tip.textContent = `${t("sliceLabel")} W = ${hit.w.toFixed(3)}`;
+        tip.style.left = `${e.clientX - canvas.getBoundingClientRect().left + 16}px`;
+        tip.style.top = `${e.clientY - canvas.getBoundingClientRect().top + 16}px`;
+      } else {
+        state.isoOn = false;
+        tip.style.display = "none";
+      }
     }
   });
+  canvas.addEventListener("pointerleave", () => {
+    state.isoOn = false;
+    el("slice").style.display = "none";
+  });
   canvas.addEventListener("pointerup", () => { dragging = null; });
+  canvas.addEventListener("click", async (e) => {
+    if (state.view !== "3d" || !state.peaks) return;
+    const idx = hitPeak(e.clientX, e.clientY);
+    if (idx < 0) return;
+    const p = peaks[idx];
+    if (!p) return;
+    try {
+      await navigator.clipboard.writeText(peakCopy(p));
+      toast(t("copied"));
+    } catch { /* clipboard blocked */ }
+  });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     camera.dist = Math.max(0.35, Math.min(8, camera.dist * (1 + Math.sign(e.deltaY) * 0.08)));
@@ -718,6 +846,7 @@ function rebuild() {
     bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N, mesh: meshFor(state.grid) });
     bench.setTables(tables);
     bench.setGrid(-LIM, dx, -LIM, dy);
+    bench.setTheme(state.theme === "light");
     resizeCanvas();
   }
 }
@@ -882,6 +1011,8 @@ async function boot() {
   el("gridOn").checked = state.gridOn;
   el("captionOn").checked = state.caption;
   el("peaksOn").checked = state.peaks;
+  el("checkerCells").value = String(state.checkerCells);
+  el("checkerOut").textContent = String(state.checkerCells);
   el("opacity").value = String(Math.round(state.opacity * 100));
   el("opacityOut").textContent = `${Math.round(state.opacity * 100)}%`;
   el("grid").value = String(state.grid);
@@ -902,7 +1033,7 @@ async function boot() {
 
   lastStats = moments(buildState());
 
-  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks };
+  window.__app = { state, buildState, density, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen };
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
