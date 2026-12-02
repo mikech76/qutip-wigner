@@ -140,7 +140,8 @@ main {
 .readout {
   position: absolute;
   top: 12px;
-  right: 12px;
+  /* the camera button sits in the same corner */
+  right: 58px;
   padding: 5px 10px;
   border-radius: 8px;
   background: rgba(10, 13, 20, 0.72);

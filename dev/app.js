@@ -1,10 +1,10 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.3";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.3";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.3";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.3";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.3";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.3";
-import { GifWriter } from "./lib/gif.js?v=1.9.3";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.5";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.5";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.5";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.5";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.5";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.5";
+import { GifWriter } from "./lib/gif.js?v=1.9.5";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -1221,7 +1221,10 @@ function wireControls() {
       }
     }
   });
-  canvas.addEventListener("pointerleave", () => {
+  // leaving the stage, not the canvas: moving to the record button or the panel
+  // used to drop the level line, so it could never be in a recording
+  el("stage").addEventListener("pointerleave", () => {
+    if (rec) return;
     state.isoOn = false;
     el("slice").style.display = "none";
   });
@@ -1427,6 +1430,7 @@ async function startRec() {
   // one composite before the stream starts, otherwise the first frame is blank
   recCtx.drawImage(canvas, 0, 0, w, h);
   drawCaption(recCtx, w, h, captionLines(), state.theme);
+  drawOverlays(recCtx, w, h);
 
   const stream = recCanvas.captureStream(REC_FPS);
   const bits = Math.min(24e6, Math.max(6e6, Math.round(w * h * REC_FPS * 0.1)));
@@ -1491,12 +1495,73 @@ function stopRec() {
   rec.recorder.stop();
 }
 
+// The extrema labels, the cursor readout and the height plate are HTML on top
+// of the canvas, so a plain canvas capture misses them. Redraw them into the
+// composite from their own layout boxes: same text, same place, same colours.
+function drawOverlays(g, W, H) {
+  const stage = el("stage").getBoundingClientRect();
+  if (!stage.width || !stage.height) return;
+  const k = W / stage.width;
+  const dark = state.theme !== "light";
+  const card = dark ? "rgba(8,10,16,0.9)" : "rgba(255,255,255,0.94)";
+  const ink = dark ? "#e9ebf1" : "#1b1f28";
+  const accent = dark ? "rgba(255,179,92,0.95)" : "rgba(196,106,20,0.95)";
+  const blue = dark ? "rgba(76,157,255,0.95)" : "rgba(47,116,208,0.95)";
+  const grey = "rgba(140,150,170,0.65)";
+
+  const tag = (text, x, y, w, h, color) => {
+    if (!text) return;
+    g.beginPath();
+    g.roundRect(x, y, Math.max(w, 10 * k), Math.max(h, 8 * k), 5 * k);
+    g.fillStyle = card;
+    g.fill();
+    g.strokeStyle = color;
+    g.lineWidth = Math.max(1, k);
+    g.stroke();
+    g.fillStyle = ink;
+    g.font = `${Math.round(11 * k)}px "Segoe UI", system-ui, sans-serif`;
+    g.textBaseline = "middle";
+    g.fillText(text, x + 6 * k, y + h / 2 + 0.5 * k);
+  };
+
+  for (const node of document.querySelectorAll("#peaks .peak")) {
+    const r = node.getBoundingClientRect();
+    const cx = (r.left - stage.left) * k;
+    const cy = (r.top - stage.top) * k;
+    const neg = node.classList.contains("neg");
+    g.beginPath();
+    g.arc(cx, cy, 5.5 * k, 0, Math.PI * 2);
+    g.fillStyle = neg ? "rgba(76,157,255,0.18)" : "rgba(255,179,92,0.18)";
+    g.fill();
+    g.strokeStyle = neg ? blue : accent;
+    g.lineWidth = Math.max(1, 1.5 * k);
+    g.stroke();
+    const span = node.querySelector("span");
+    if (span) {
+      const sr = span.getBoundingClientRect();
+      tag(span.textContent, (sr.left - stage.left) * k, (sr.top - stage.top) * k,
+        sr.width * k, sr.height * k, neg ? blue : accent);
+    }
+  }
+
+  for (const id of ["readout", "slice"]) {
+    const node = el(id);
+    if (!node || !node.textContent) continue;
+    if (id === "slice" && node.style.display === "none") continue;
+    const r = node.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    tag(node.textContent, (r.left - stage.left) * k, (r.top - stage.top) * k,
+      r.width * k, r.height * k, grey);
+  }
+}
+
 // Called from render() after the frame is on the WebGPU canvas.
 function composeRecording(now) {
   if (!rec || rec.stopped || !recCtx) return;
   const w = recCanvas.width, h = recCanvas.height;
   recCtx.drawImage(canvas, 0, 0, w, h);
   drawCaption(recCtx, w, h, captionLines(), state.theme);
+  drawOverlays(recCtx, w, h);
   if (rec.gifFrames < GIF_MAX_FRAMES && now - rec.gifLast >= 1000 / GIF_FPS) {
     rec.gifLast = now;
     rec.gifCtx.drawImage(recCanvas, 0, 0, gifCanvas.width, gifCanvas.height);
