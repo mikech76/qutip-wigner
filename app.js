@@ -1,11 +1,18 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.7.4";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.7.4";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.7.4";
-import { strings, detectLang } from "./lib/i18n.js?v=1.7.4";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.7.4";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.7.4";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.8.0";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.8.0";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.8.0";
+import { strings, detectLang } from "./lib/i18n.js?v=1.8.0";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.8.0";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.8.0";
 
-const N = 40;
+// Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
+// at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
+// levels and 12.54 with 80, and max|W - W(N=240)| is 0.093 at 40 and 0.036 at
+// 80. At 120 levels the mean is 13.03 and the Wigner difference is 0.014, so
+// that is what squeezing gets. It is a per-state choice, and the bench, the
+// tables and the CPU worker all follow it.
+const N_DEFAULT = 40;
+const N_SQUEEZED = 120;
 const LIM = 5.5;
 const TAU = 2 * Math.PI;
 const REV = new URL(import.meta.url).searchParams.get("v") || "dev";
@@ -14,6 +21,8 @@ const state = {
   kind: "coherent",
   alpha: 2.5,
   n: 1,
+  r: 1.0,
+  theta: 0,
   t: 0,
   view: "3d",
   mode: "gpu",
@@ -35,6 +44,8 @@ const state = {
   tab: "wigner",
 };
 
+const levels = () => (state.kind === "squeezed" ? N_SQUEEZED : N_DEFAULT);
+
 const el = (id) => document.getElementById(id);
 const t = (key) => strings[state.lang][key] ?? key;
 
@@ -42,7 +53,7 @@ let gpu = null;
 let bench = null;
 let canvas = null;
 let ctx2d = null;
-let tables = makeTables(N);
+let tables = makeTables(levels());
 let xs = null, ys = null;
 let dx = 0, dy = 0;
 
@@ -111,8 +122,10 @@ function applyLang(lang) {
 // ------------------------------------------------------------------ state
 
 function buildState() {
+  const N = levels();
   const base = state.kind === "cat" ? cat(N, state.alpha)
     : state.kind === "fock" ? fock(N, state.n)
+    : state.kind === "squeezed" ? squeezed(N, state.r, state.theta)
     : coherent(N, state.alpha);
   return kerr(base, state.t);
 }
@@ -158,7 +171,7 @@ function meshFor(grid) {
 
 function buildBench() {
   makeGrid(state.grid);
-  bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N, mesh: meshFor(state.grid) });
+  bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: levels(), mesh: meshFor(state.grid) });
   bench.setTables(tables);
   bench.setGrid(-LIM, dx, -LIM, dy);
   bench.setTheme(state.theme === "light");
@@ -199,8 +212,10 @@ function requestCPU() {
     kind: state.kind,
     alpha: state.alpha,
     n: state.n,
+    r: state.r,
+    theta: state.theta,
     t: state.t,
-    N,
+    N: levels(),
     grid: state.grid,
     lim: LIM,
   });
@@ -246,7 +261,7 @@ function finishW(W, nx, ny, grid, warning) {
     sum += v;
     abs += Math.abs(v);
   }
-  return { W, nx, ny, x0, dx, y0, dy, min: mn, max: mx, integral: sum * dx * dy, negativity: (abs * dx * dy - 1) / 2, warning };
+  return { W, nx, ny, x0, dx, y0, dy, min: mn, max: mx, integral: sum * dx * dy, negativity: (abs * dx * dy - sum * dx * dy) / 2, warning };
 }
 
 function matrixToW(rows) {
@@ -430,7 +445,7 @@ function render(now) {
           min: r.min,
           max: r.max,
           integral: r.sum * dx * dy,
-          negativity: (r.abs * dx * dy - 1) / 2,
+          negativity: (r.abs * dx * dy - r.sum * dx * dy) / 2,
         };
         reduceBusy = false;
       }).catch(() => { reduceBusy = false; });
@@ -442,7 +457,7 @@ function render(now) {
         min: cpuResult.min,
         max: cpuResult.max,
         integral: cpuResult.sum * dx * dy,
-        negativity: (cpuResult.abs * dx * dy - 1) / 2,
+        negativity: (cpuResult.abs * dx * dy - cpuResult.sum * dx * dy) / 2,
       };
       const W = new Float32Array(cpuResult.W);
       if (bench) {
@@ -590,7 +605,7 @@ async function ensureSurface() {
     peakKey = "";
     return;
   }
-  const key = `${state.peaks}|${state.kind}|${state.alpha}|${state.n}|${state.t.toFixed(4)}|${state.grid}`;
+  const key = `${state.peaks}|${state.kind}|${state.alpha}|${state.n}|${state.r}|${state.theta}|${state.t.toFixed(4)}|${state.grid}`;
   if (key === peakKey || peakBusy) return;
   peakBusy = true;
   try {
@@ -678,7 +693,7 @@ function pickSurface(clientX, clientY) {
 }
 
 function peakCopy(p) {
-  return `W = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} alpha=${state.alpha.toFixed(2)}, grid ${state.grid}, N ${N}`;
+  return `W = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} ${paramText()}, grid ${state.grid}, N ${levels()}`;
 }
 
 let toastTimer = null;
@@ -793,6 +808,17 @@ function stageLabel() {
   return "";
 }
 
+// The parameters of the current state, as one short string. ASCII on purpose:
+// it ends up in CSV headers and file names as well.
+function paramText(ascii = false) {
+  if (state.kind === "fock") return `n = ${state.n}`;
+  if (state.kind === "squeezed") {
+    const th = ascii ? "theta" : "θ";
+    return `r = ${state.r.toFixed(2)}, ${th} = ${state.theta.toFixed(2)}`;
+  }
+  return `${ascii ? "alpha" : "α"} = ${state.alpha.toFixed(2)}`;
+}
+
 // The same three lines end up on the page and inside the exported PNG.
 function captionLines() {
   if (imported) {
@@ -803,12 +829,12 @@ function captionLines() {
       "Mikech76 · MIT · mikech76.github.io/qutip-wigner",
     ];
   }
-  const kindKey = state.kind === "cat" ? "kindCatLong" : state.kind === "fock" ? "kindFock" : "kindCoherent";
-  const param = state.kind === "fock" ? `n = ${state.n}` : `α = ${state.alpha.toFixed(2)}`;
+  const kindKey = state.kind === "cat" ? "kindCatLong" : state.kind === "fock" ? "kindFock"
+    : state.kind === "squeezed" ? "kindSqueezedLong" : "kindCoherent";
   const stage = stageLabel();
   return [
-    `W(x,p) · ${t(kindKey)}, ${param}`,
-    `χt = ${state.t.toFixed(3)} (${(state.t / Math.PI).toFixed(2)}π) · ${state.grid}² · N = ${N}`,
+    `W(x,p) · ${t(kindKey)}, ${paramText()}`,
+    `χt = ${state.t.toFixed(3)} (${(state.t / Math.PI).toFixed(2)}π) · ${state.grid}² · N = ${levels()}`,
     `${stage ? stage + " · " : ""}⟨n⟩ = ${lastStats.mean.toFixed(2)} · negativity = ${live.negativity.toFixed(3)}`,
     "Mikech76 · MIT · mikech76.github.io/qutip-wigner",
   ];
@@ -883,6 +909,7 @@ function renderFockChart(psi) {
   g.clearRect(0, 0, w, h);
   let maxP = 1e-9;
   const probs = [];
+  const N = levels();
   for (let n = 0; n < N; n++) { const p = psi.re[n] ** 2 + psi.im[n] ** 2; probs.push(p); if (p > maxP) maxP = p; }
   const bw = w / N;
   for (let n = 0; n < N; n++) {
@@ -968,13 +995,29 @@ function wireControls() {
   for (const b of document.querySelectorAll("#kindSeg button")) {
     b.onclick = () => {
       if (imported) clearImported();
+      const previous = levels();
       state.kind = b.dataset.kind;
       setSeg(el("kindSeg"), "kind", state.kind);
-      el("alphaRow").hidden = state.kind === "fock";
+      el("alphaRow").hidden = !(state.kind === "coherent" || state.kind === "cat");
       el("fockRow").hidden = state.kind !== "fock";
+      el("squeezeRows").hidden = state.kind !== "squeezed";
       cpuResult = null;
+      if (levels() !== previous) syncLevels();
     };
   }
+
+  el("squeezeR").oninput = (e) => {
+    if (imported) clearImported();
+    state.r = Number(e.target.value);
+    setNum("squeezeROut", state.r.toFixed(2));
+    cpuResult = null;
+  };
+  el("squeezeTheta").oninput = (e) => {
+    if (imported) clearImported();
+    state.theta = Number(e.target.value);
+    setNum("squeezeThetaOut", state.theta.toFixed(2));
+    cpuResult = null;
+  };
 
   el("alpha").oninput = (e) => {
     if (imported) clearImported();
@@ -1044,6 +1087,8 @@ function wireControls() {
   };
   link("alphaOut", "alpha");
   link("fockOut", "fockN");
+  link("squeezeROut", "squeezeR");
+  link("squeezeThetaOut", "squeezeTheta");
   link("timeOut", "time");
   link("rateOut", "rate");
   link("lightOut", "light");
@@ -1183,15 +1228,31 @@ function hoverReadout(e) {
   const y = -LIM + v * 2 * LIM;
   const psi = buildState();
   const rho = density(psi);
-  const w = wignerClenshaw(rho.re, rho.im, N, [x], [y], tables)[0];
+  const w = wignerClenshaw(rho.re, rho.im, levels(), [x], [y], tables)[0];
   el("readout").textContent = `x=${x.toFixed(2)}  p=${y.toFixed(2)}  W=${w.toFixed(4)}`;
+}
+
+// The Fock cutoff is per state, so switching to or from squeezing resizes the
+// laguerre tables and the bench buffers (M is baked into them at creation).
+function syncLevels() {
+  tables = makeTables(levels());
+  peaks = [];
+  peakKey = "";
+  surfaceW = null;
+  if (gpu && bench) {
+    bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: levels(), mesh: meshFor(state.grid) });
+    bench.setTables(tables);
+    bench.setGrid(-LIM, dx, -LIM, dy);
+    bench.setTheme(state.theme === "light");
+    resizeCanvas();
+  }
 }
 
 function rebuild() {
   cpuResult = null;
   makeGrid(state.grid);
   if (gpu && bench) {
-    bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: N, mesh: meshFor(state.grid) });
+    bench = makeBench(gpu, canvas, { nx: state.grid, ny: state.grid, M: levels(), mesh: meshFor(state.grid) });
     bench.setTables(tables);
     bench.setGrid(-LIM, dx, -LIM, dy);
     bench.setTheme(state.theme === "light");
@@ -1205,7 +1266,7 @@ function currentW() {
   const psi = buildState();
   const rho = density(psi);
   if (state.mode === "cpu" || !bench) {
-    return { W: wignerClenshaw(rho.re, rho.im, N, xs, ys, tables), nx: state.grid, ny: state.grid };
+    return { W: wignerClenshaw(rho.re, rho.im, levels(), xs, ys, tables), nx: state.grid, ny: state.grid };
   }
   return { promise: bench.readback().then((W) => ({ W, nx: state.grid, ny: state.grid })) };
 }
@@ -1215,7 +1276,7 @@ async function exportCSV() {
   const { W, nx, ny } = got.promise ? await got.promise : got;
   const blob = wignerCSV({
     W, nx, ny, x0: -LIM, dx, y0: -LIM, dy,
-    meta: { kind: state.kind, alpha: state.alpha, N, chiT: state.t },
+    meta: { kind: state.kind, param: paramText(true), N: levels(), chiT: state.t },
   });
   download(`wigner_${state.kind}_${state.t.toFixed(2)}.csv`, blob);
 }
@@ -1225,7 +1286,7 @@ async function exportJSON() {
   const { W, nx, ny } = got.promise ? await got.promise : got;
   const blob = wignerJSON({
     W, nx, ny, x0: -LIM, dx, y0: -LIM, dy,
-    meta: { kind: state.kind, alpha: state.alpha, N, chiT: state.t },
+    meta: { kind: state.kind, param: paramText(true), N: levels(), chiT: state.t },
     moments: lastStats, integral: live.integral, negativity: live.negativity,
   });
   download(`wigner_${state.kind}_${state.t.toFixed(2)}.json`, blob);
@@ -1243,7 +1304,8 @@ async function share() {
 
 // ------------------------------------------------------------- parity
 
-let parityCanvas = null, parityBench = null;
+const parityTables = new Map();
+const parityBenches = new Map();
 
 async function parityCheck() {
   const body = el("parityBody");
@@ -1260,21 +1322,27 @@ async function parityCheck() {
   const xr = new Float64Array(G), yr = new Float64Array(G);
   const dr = (2 * LIMR) / (G - 1);
   for (let i = 0; i < G; i++) { xr[i] = -LIMR + i * dr; yr[i] = xr[i]; }
-  const tbl = makeTables(ref.N);
+  // the cutoff is per case: squeezing runs at 80 levels
+  const tableFor = (n) => {
+    if (!parityTables.has(n)) parityTables.set(n, makeTables(n));
+    return parityTables.get(n);
+  };
 
   const sample = ref.sample;
   const idx = [];
   for (let i = 0; i < G; i += sample) idx.push(i);
 
   for (const c of cases) {
-    const base = c.kind === "cat" ? cat(ref.N, ref.alpha)
-      : c.kind === "fock" ? fock(ref.N, c.n)
-      : coherent(ref.N, ref.alpha);
+    const N = c.N ?? ref.N;
+    const base = c.kind === "cat" ? cat(N, ref.alpha)
+      : c.kind === "fock" ? fock(N, c.n)
+      : c.kind === "squeezed" ? squeezed(N, c.r, c.theta)
+      : coherent(N, ref.alpha);
     const psi = kerr(base, c.phase);
     const rho = density(psi);
 
     const t0 = performance.now();
-    const Wc = wignerClenshaw(rho.re, rho.im, ref.N, xr, yr, tbl);
+    const Wc = wignerClenshaw(rho.re, rho.im, N, xr, yr, tableFor(N));
     const cpuMs = performance.now() - t0;
     let maxCpu = 0;
     for (let j = 0; j < idx.length; j++) {
@@ -1287,17 +1355,19 @@ async function parityCheck() {
 
     let maxGpu = null;
     if (gpu) {
-      if (!parityCanvas) {
-        parityCanvas = document.createElement("canvas");
-        parityCanvas.width = parityCanvas.height = 64;
-        parityBench = makeBench(gpu, parityCanvas, { nx: G, ny: G, M: ref.N });
-        parityBench.resize(64, 64);
-        parityBench.setTables(tbl);
-        parityBench.setGrid(-LIMR, dr, -LIMR, dr);
+      let pb = parityBenches.get(N);
+      if (!pb) {
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = 64;
+        pb = makeBench(gpu, cv, { nx: G, ny: G, M: N });
+        pb.resize(64, 64);
+        pb.setTables(tableFor(N));
+        pb.setGrid(-LIMR, dr, -LIMR, dr);
+        parityBenches.set(N, pb);
       }
-      parityBench.setState(Float32Array.from(rho.re), Float32Array.from(rho.im));
-      parityBench.frame("2d");
-      const Wg = await parityBench.readback();
+      pb.setState(Float32Array.from(rho.re), Float32Array.from(rho.im));
+      pb.frame("2d");
+      const Wg = await pb.readback();
       maxGpu = 0;
       for (let j = 0; j < idx.length; j++) {
         for (let i = 0; i < idx.length; i++) {
@@ -1410,8 +1480,15 @@ async function boot() {
   setSeg(el("kindSeg"), "kind", state.kind);
   setSeg(el("viewSeg"), "view", state.view);
   setSeg(el("modeSeg"), "mode", state.mode);
-  el("alphaRow").hidden = state.kind === "fock";
+  el("alphaRow").hidden = !(state.kind === "coherent" || state.kind === "cat");
   el("fockRow").hidden = state.kind !== "fock";
+  el("squeezeRows").hidden = state.kind !== "squeezed";
+  el("squeezeR").value = state.r;
+  setNum("squeezeROut", state.r.toFixed(2));
+  el("squeezeTheta").value = state.theta;
+  setNum("squeezeThetaOut", state.theta.toFixed(2));
+  // the hash can ask for a squeezed state, which needs a different cutoff
+  tables = makeTables(levels());
   updatePlayButton();
 
   applyTheme(state.theme);

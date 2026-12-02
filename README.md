@@ -10,9 +10,9 @@ surface and the same numbers as QuTiP.
 ## What it is
 
 The page shows the Wigner function of a truncated Fock state evolving under
-`H = chi * n^2` (Kerr). Three starting states: coherent, Schrödinger cat, Fock.
-You can pause, scrub time, rotate the surface, switch to a flat 2D view,
-export the result, or import a density matrix from your own script.
+`H = chi * n^2` (Kerr). Four starting states: coherent, Schrödinger cat, Fock
+and squeezed vacuum. You can pause, scrub time, rotate the surface, switch to a
+flat 2D view, export the result, or import a density matrix from your own script.
 
 The evolution is real, not a parameter animation: each Fock level picks up the
 phase `exp(-i * chi * t * n^2)`, which is the exact solution for this Hamiltonian.
@@ -32,6 +32,15 @@ prepared in f64, then the loop is rearranged so the GPU can run it in parallel.
 QuTiP walks the diagonals of rho in Python and allocates a numpy array per
 diagonal. That is where its time goes on large grids, and why the port is fast.
 
+Squeezing is the one state where the textbook formula is not what QuTiP returns.
+`qt.squeeze(N, z)` exponentiates the *truncated* generator
+`0.5 z* a^2 - 0.5 z a^dag^2`, which is unitary on the N-level space; the closed
+form is the infinite state cut at N, with norm 0.9545 at N=40, r=2 instead of 1.
+The page exponentiates the truncated matrix too (even subspace, scaling and
+squaring) and matches `qt.squeeze(N, z) * basis(N, 0)` to 2e-14. Squeezing runs
+on 120 levels instead of 40: at r=2 the mean photon number is 10.15 at N=40,
+12.54 at N=80 and 13.03 at N=120, against the exact 13.15.
+
 ## Accuracy
 
 129x129, N=40, same grid and same state, against `qutip.wigner` 5.3.1:
@@ -41,8 +50,9 @@ diagonal. That is where its time goes on large grids, and why the port is fast.
 | CPU f64 | 5.0e-13 (the rounding of the stored reference) |
 | GPU f32 | 1.6e-7 |
 
-The page recomputes this table in your browser on load, for six states, so you
-do not have to trust the numbers above.
+The page recomputes this table in your browser on load, for seven states, so you
+do not have to trust the numbers above. The squeezed row is at N=120, which is
+its own cutoff; it reads 3.5e-15 in float64 and 2.3e-7 in float32.
 
 ## Speed
 
@@ -70,7 +80,8 @@ What `qutip.wigner` plus `numpy.savetxt` would give you:
 - **PNG** - the current view with a caption burned in; the caption can be turned off
 
 On screen, live: `<n>`, `var(n)`, `min/max W`, the negativity
-`(integral |W| dx dp - 1) / 2`, and the Fock distribution.
+`(integral(|W|) - integral(W)) / 2 dx dp`, the integral itself as a
+normalisation check, and the Fock distribution.
 
 ## Bring your own data
 
@@ -103,6 +114,7 @@ The same modules run in Node, without a browser:
 curl -O https://mikech76.github.io/qutip-wigner/tools/wigner_cli.bundle.mjs
 node wigner_cli.bundle.mjs --kind cat --alpha 2 --grid 256 --csv w.csv --svg w.svg
 node wigner_cli.bundle.mjs --kind coherent --t 1.5708 --device gpu --json w.json
+node wigner_cli.bundle.mjs --kind squeezed --r 1.5 --theta 0.8 --grid 256 --csv w.csv
 ```
 
 `--device gpu` needs Playwright and a Chromium-based browser, because Node has
@@ -112,7 +124,7 @@ no WebGPU. The CPU path needs nothing but Node.
 
 ```
 index.html, app.js, styles.css
-lib/physics.js     states, Kerr evolution, density matrix, moments
+lib/physics.js     states (incl. the truncated squeeze generator), Kerr, density
 lib/wigner.js      f64 port of the Clenshaw recursion + coefficient tables
 lib/shaders.js     WGSL: compute, 3D surface, 2D flat, reduction
 lib/gpu.js         device, pipelines, camera, readback
@@ -125,7 +137,7 @@ tools/             console runner
 ## Limits
 
 - the built-in state generation and time evolution cover pure states under
-  `H = chi * n^2` only, with a Fock cutoff of 40
+  `H = chi * n^2` only, with a Fock cutoff of 40 levels (120 for squeezing)
 - imported density matrices, amplitudes and precomputed Wigner grids can be
   viewed and exported, but they are not time-evolved
 - the GPU path is float32, so it is an approximation of the float64 one by about 1e-7
@@ -133,10 +145,9 @@ tools/             console runner
 
 ## Roadmap
 
-1. squeezed states, with the squeezing strength and angle
-2. Husimi Q, switchable with Wigner on the same state
-3. density matrix heatmap next to the Fock distribution
-4. decoherence / Lindblad, as a separate tab
+1. Husimi Q, switchable with Wigner on the same state
+2. density matrix heatmap next to the Fock distribution
+3. decoherence / Lindblad, as a separate tab
 
 The order is not fixed. If a particular QuTiP calculation is slow in your work,
 say so - that is the best argument for what to build next.

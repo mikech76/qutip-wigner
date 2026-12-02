@@ -6,16 +6,16 @@
 <title>Interactive Wigner Function Visualizer — QuTiP in the Browser</title>
 <meta name="author" content="Mikech76">
 <meta name="google-site-verification" content="UAzmlUEjn_w4AKh01aLegc5B3Wp1siWXvOLd9NdE0XI">
-<meta name="description" content="Explore quantum states in phase space with an interactive Wigner function visualizer. Import density matrices, Fock amplitudes or Wigner grids, compare CPU and GPU against QuTiP, export CSV, JSON, SVG and PNG.">
+<meta name="description" content="Explore coherent, squeezed, Fock and cat states in phase space with an interactive Wigner function visualizer. Import density matrices, Fock amplitudes or Wigner grids, compare CPU and GPU against QuTiP, export CSV, JSON, SVG and PNG.">
 <link rel="canonical" href="https://mikech76.github.io/qutip-wigner/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Interactive Wigner Function Visualizer — QuTiP in the Browser">
-<meta property="og:description" content="A browser tool for the Wigner function: live 3D, import your own density matrix, CPU/GPU comparison against QuTiP, CSV and SVG export.">
+<meta property="og:description" content="A browser tool for the Wigner function: live 3D, coherent/cat/Fock/squeezed states, import your own density matrix, CPU/GPU comparison against QuTiP, CSV and SVG export.">
 <meta property="og:image" content="https://mikech76.github.io/qutip-wigner/media/wigner.png">
 <meta property="og:url" content="https://mikech76.github.io/qutip-wigner/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e14'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23ff8a3d' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%234c9dff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=1.7.4">
+<link rel="stylesheet" href="styles.css?v=1.8.0">
 </head>
 <body>
 <div class="wrap">
@@ -59,6 +59,7 @@
           <button data-kind="coherent" data-i18n="kindCoherent">coherent</button>
           <button data-kind="cat" data-i18n="kindCat">cat</button>
           <button data-kind="fock" data-i18n="kindFock">Fock</button>
+          <button data-kind="squeezed" data-i18n="kindSqueezed">squeezed</button>
         </div>
         <label class="row" id="alphaRow">
           <span data-i18n="alpha">alpha</span>
@@ -70,6 +71,19 @@
           <input id="fockN" type="range" min="0" max="6" step="1" value="1">
           <input class="num" id="fockOut" type="number" min="0" max="6" step="1" value="1">
         </label>
+        <div id="squeezeRows" hidden>
+          <label class="row">
+            <span data-i18n="squeezeR">r</span>
+            <input id="squeezeR" type="range" min="0" max="2" step="0.01" value="1">
+            <input class="num" id="squeezeROut" type="number" min="0" max="2" step="0.01" value="1">
+          </label>
+          <label class="row">
+            <span data-i18n="squeezePhase">θ</span>
+            <input id="squeezeTheta" type="range" min="0" max="6.283185" step="0.01" value="0">
+            <input class="num" id="squeezeThetaOut" type="number" min="0" max="6.283185" step="0.01" value="0">
+          </label>
+          <p class="hint" data-i18n="squeezeHint"></p>
+        </div>
         <details class="advanced">
           <summary data-i18n="whatStates">what these states are</summary>
           <p class="hint" data-i18n="statesText"></p>
@@ -223,6 +237,6 @@ CSV:  the file from the CSV button</pre>
 <div class="toast" id="toast" hidden></div>
 </div>
 <script data-goatcounter="https://mikech76.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
-<script type="module" src="app.js?v=1.7.4"></script>
+<script type="module" src="app.js?v=1.8.0"></script>
 </body>
 </html>

@@ -28,6 +28,68 @@ function cat(N2, alpha2) {
   }
   return normalize(a);
 }
+function squeezed(N2, r, theta = 0) {
+  const M = Math.ceil(N2 / 2);
+  const v = squeezeEven(N2, M, r);
+  const re = new Float64Array(N2), im = new Float64Array(N2);
+  for (let m2 = 0; m2 < M; m2++) {
+    const n2 = 2 * m2;
+    const phase = theta * m2;
+    re[n2] = v[m2] * Math.cos(phase);
+    im[n2] = v[m2] * Math.sin(phase);
+  }
+  return { re, im };
+}
+function squeezeEven(N2, M, r) {
+  const A = new Float64Array(M * M);
+  for (let m2 = 0; m2 + 1 < M; m2++) {
+    const v = 0.5 * r * Math.sqrt((2 * m2 + 1) * (2 * m2 + 2));
+    A[m2 * M + m2 + 1] = v;
+    A[(m2 + 1) * M + m2] = -v;
+  }
+  let norm = 0;
+  for (let i = 0; i < M; i++) {
+    let sum2 = 0;
+    for (let j = 0; j < M; j++) sum2 += Math.abs(A[i * M + j]);
+    norm = Math.max(norm, sum2);
+  }
+  let squarings = 0;
+  for (let scaled = norm; scaled > 0.5; scaled /= 2) squarings++;
+  const inv = 2 ** -squarings;
+  let E = new Float64Array(M * M);
+  let term = new Float64Array(M * M);
+  for (let i = 0; i < M; i++) {
+    E[i * M + i] = 1;
+    term[i * M + i] = 1;
+  }
+  const B = new Float64Array(M * M);
+  for (let i = 0; i < M * M; i++) B[i] = A[i] * inv;
+  for (let k = 1; k <= 18; k++) {
+    term = matmul(term, B, M);
+    const f2 = 1 / k;
+    for (let i = 0; i < M * M; i++) {
+      term[i] *= f2;
+      E[i] += term[i];
+    }
+  }
+  for (let s = 0; s < squarings; s++) E = matmul(E, E, M);
+  const out = new Float64Array(M);
+  for (let i = 0; i < M; i++) out[i] = E[i * M];
+  return out;
+}
+function matmul(a, b, n2) {
+  const out = new Float64Array(n2 * n2);
+  for (let i = 0; i < n2; i++) {
+    const row = i * n2;
+    for (let k = 0; k < n2; k++) {
+      const aik = a[row + k];
+      if (aik === 0) continue;
+      const brow = k * n2;
+      for (let j = 0; j < n2; j++) out[row + j] += aik * b[brow + j];
+    }
+  }
+  return out;
+}
 function normalize(state) {
   let norm = 0;
   for (let n2 = 0; n2 < state.re.length; n2++) norm += state.re[n2] ** 2 + state.im[n2] ** 2;
@@ -163,7 +225,7 @@ function wignerCSV({ W: W2, nx, ny, x0, dx: dx2, y0, dy, meta: meta2 }) {
   const lines = [
     "# Wigner function W(x,y), computed in the browser with a port of",
     "# qutip.wigner(..., method='clenshaw'). Rows are y, columns are x.",
-    `# state: ${meta2.kind}, alpha=${meta2.alpha.toFixed(4)}, N=${meta2.N}`,
+    `# state: ${meta2.kind}, ${meta2.param}, N=${meta2.N}`,
     `# chi*t: ${meta2.chiT.toFixed(6)}`,
     `# x: ${nx} points, ${x0} .. ${(x0 + (nx - 1) * dx2).toFixed(6)}`,
     `# y: ${ny} points, ${y0} .. ${(y0 + (ny - 1) * dy).toFixed(6)}`
@@ -188,7 +250,7 @@ function wignerJSON({ W: W2, nx, ny, x0, dx: dx2, y0, dy, meta: meta2, moments: 
   const doc = {
     tool: "wigner-bench",
     algorithm: "port of qutip.wigner(..., method='clenshaw')",
-    state: { kind: meta2.kind, alpha: meta2.alpha, N: meta2.N, chiT: meta2.chiT },
+    state: { kind: meta2.kind, param: meta2.param, N: meta2.N, chiT: meta2.chiT },
     grid: { nx, ny, x0, dx: dx2, y0, dy },
     moments: { mean_n: moments2.mean, var_n: moments2.variance, norm: moments2.norm },
     integral: integral2,
@@ -292,23 +354,25 @@ function arg(name, fallback) {
 var kind = String(arg("kind", "coherent"));
 var alpha = Number(arg("alpha", 2.5));
 var n = Number(arg("n", 1));
+var rSq = Number(arg("r", 1));
+var thetaSq = Number(arg("theta", 0));
 var chiT = Number(arg("t", 0));
 var grid = Number(arg("grid", 256));
-var N = Number(arg("N", 40));
+var N = Number(arg("N", kind === "squeezed" ? 120 : 40));
 var lim = Number(arg("lim", 5.5));
 var device = String(arg("device", "cpu"));
 var csvPath = arg("csv", null);
 var jsonPath = arg("json", null);
 var svgPath = arg("svg", null);
-if (!["coherent", "cat", "fock"].includes(kind)) {
-  console.error("--kind must be coherent, cat or fock");
+if (!["coherent", "cat", "fock", "squeezed"].includes(kind)) {
+  console.error("--kind must be coherent, cat, fock or squeezed");
   process.exit(2);
 }
 if (!(grid >= 32 && grid <= 2048)) {
   console.error("--grid must be between 32 and 2048");
   process.exit(2);
 }
-var base = kind === "cat" ? cat(N, alpha) : kind === "fock" ? fock(N, n) : coherent(N, alpha);
+var base = kind === "cat" ? cat(N, alpha) : kind === "fock" ? fock(N, n) : kind === "squeezed" ? squeezed(N, rSq, thetaSq) : coherent(N, alpha);
 var psi = kerr(base, chiT);
 var rho = density(psi);
 var m = moments(psi);
@@ -339,9 +403,10 @@ for (let i = 0; i < W.length; i++) {
   abs += Math.abs(v);
 }
 var integral = sum * dx * dx;
-var negativity = (abs * dx * dx - 1) / 2;
-var meta = { kind, alpha, N, chiT };
-console.log(`state      ${kind}, alpha=${alpha}, N=${N}, chi*t=${chiT}`);
+var negativity = (abs * dx * dx - integral) / 2;
+var param = kind === "fock" ? `n = ${n}` : kind === "squeezed" ? `r = ${rSq}, theta = ${thetaSq}` : `alpha = ${alpha}`;
+var meta = { kind, param, N, chiT };
+console.log(`state      ${kind}, ${param}, N=${N}, chi*t=${chiT}`);
 console.log(`grid       ${grid} x ${grid} over [-${lim}, ${lim}]`);
 console.log(`device     ${device}`);
 console.log(`mean n     ${m.mean.toFixed(6)}   var ${m.variance.toFixed(6)}`);
