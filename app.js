@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.3.2";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.3.2";
-import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.3.2";
-import { strings, detectLang } from "./lib/i18n.js?v=1.3.2";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.3.2";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.3.2";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.3.5";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.3.5";
+import { coherent, cat, fock, kerr, density, moments } from "./lib/physics.js?v=1.3.5";
+import { strings, detectLang } from "./lib/i18n.js?v=1.3.5";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.3.5";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG } from "./lib/export.js?v=1.3.5";
 
 const N = 40;
 const LIM = 5.5;
@@ -390,7 +390,8 @@ function heightAt(x, y) {
   return { h: w * 1.75, w };
 }
 
-// Where on the surface is the cursor? March the ray and look for the crossing.
+// Where on the surface is the cursor? March the ray, then bisect the crossing
+// so the level does not jump from one sample to the next on a steep face.
 function pickSurface(clientX, clientY) {
   if (!surfaceW) return null;
   const rect = canvas.getBoundingClientRect();
@@ -408,23 +409,38 @@ function pickSurface(clientX, clientY) {
     fwd[2] + right[2] * ndcX * th * aspect + up[2] * ndcY * th,
   ]);
 
-  let prev = null;
-  for (let i = 0; i <= 240; i++) {
-    const tt = 0.2 + (i / 240) * 10;
-    const x = eye[0] + dir[0] * tt;
-    const y = eye[1] + dir[1] * tt;
-    const z = eye[2] + dir[2] * tt;
+  const at = (t) => {
+    const x = eye[0] + dir[0] * t;
+    const y = eye[1] + dir[1] * t;
+    const z = eye[2] + dir[2] * t;
     const s = heightAt(x, y);
-    if (!s) { prev = null; continue; }
-    const diff = z - s.h;
-    if (prev && prev.diff > 0 && diff <= 0) {
-      const f = prev.diff / (prev.diff - diff);
-      const hx = prev.x + (x - prev.x) * f;
-      const hy = prev.y + (y - prev.y) * f;
-      const sh = heightAt(hx, hy);
-      return { x: hx, y: hy, w: sh ? sh.w : 0 };
+    return { x, y, z, h: s ? s.h : null, w: s ? s.w : 0 };
+  };
+  const diff = (t) => {
+    const p = at(t);
+    return p.h === null ? null : p.z - p.h;
+  };
+
+  const steps = 900;
+  let prevT = null;
+  let prevD = null;
+  for (let i = 0; i <= steps; i++) {
+    const t = 0.1 + (i / steps) * 12;
+    const d = diff(t);
+    if (d === null) { prevT = null; prevD = null; continue; }
+    if (prevD !== null && Math.sign(d) !== Math.sign(prevD)) {
+      let a = prevT, b = t, fa = prevD;
+      for (let k = 0; k < 26; k++) {
+        const m = (a + b) / 2;
+        const fm = diff(m);
+        if (fm === null) break;
+        if (Math.sign(fm) === Math.sign(fa)) { a = m; fa = fm; } else { b = m; }
+      }
+      const hit = at((a + b) / 2);
+      return { x: hit.x, y: hit.y, w: hit.w };
     }
-    prev = { x, y, diff };
+    prevT = t;
+    prevD = d;
   }
   return null;
 }
@@ -832,7 +848,9 @@ function wireControls() {
       const hit = pickSurface(e.clientX, e.clientY);
       const tip = el("slice");
       if (hit) {
-        state.iso = hit.w;
+        // a light exponential follow: exact to the eye, but the line glides
+        // instead of snapping between fringes
+        state.iso = state.isoOn ? state.iso + (hit.w - state.iso) * 0.5 : hit.w;
         state.isoOn = true;
         tip.style.display = "block";
         tip.textContent = `${t("sliceLabel")} W = ${hit.w.toFixed(3)}`;
