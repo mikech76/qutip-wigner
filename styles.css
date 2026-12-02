@@ -376,6 +376,7 @@ button.icon {
 button.icon.on { background: var(--accent); color: #14100a; border-color: var(--accent); }
 
 .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.buttons + .buttons { margin-top: 8px; }
 .buttons button {
   flex: 1;
   min-width: 70px;
@@ -486,4 +487,18 @@ body.light .reload { color: #fff; }
   .stage { aspect-ratio: 4 / 5; }
   /* the caption would sit on top of the legend on a narrow screen */
   .caption { bottom: 44px; font-size: 10.5px; padding: 6px 8px; }
+}
+
+.formats {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-x: auto;
 }
