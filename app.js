@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.6";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.6";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.6";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.6";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.6";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.6";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.7";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.7";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.7";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.7";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.7";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.7";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -1419,7 +1419,7 @@ async function startRec() {
   const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bits });
   const session = {
     mime, recorder, stream, chunks,
-    started: performance.now(),
+    started: 0,
     seconds: 0,
     stopped: false,
     videoBlob: null,
@@ -1428,6 +1428,9 @@ async function startRec() {
 
   recorder.ondataavailable = (event) => {
     if (event.data && event.data.size) chunks.push(event.data);
+    // the encoder needs a moment after start(); until the first chunk arrives
+    // there are no frames, and counting from the click made short clips
+    if (!session.started) session.started = performance.now();
   };
   recorder.onstop = async () => {
     clearInterval(recTicker);
@@ -1436,7 +1439,8 @@ async function startRec() {
     session.videoBlob = new Blob(chunks, { type: mime.split(";")[0] });
     // the encoder drops the first frames while it spins up, so the file is
     // shorter than the wall clock; take the duration from the file itself
-    session.seconds = await mediaDuration(session.videoBlob, (performance.now() - session.started) / 1000);
+    const wall = session.started ? (performance.now() - session.started) / 1000 : 0;
+    session.seconds = await mediaDuration(session.videoBlob, wall);
     rec = null;
     recScale = 1;
     resizeCanvas();
@@ -1451,7 +1455,7 @@ async function startRec() {
   el("recTime").textContent = "0.0 s";
   recTicker = setInterval(() => {
     if (!rec) return;
-    const seconds = (performance.now() - rec.started) / 1000;
+    const seconds = rec.started ? (performance.now() - rec.started) / 1000 : 0;
     el("recTime").textContent = `${seconds.toFixed(1)} s`;
     if (seconds >= REC_MAX_SECONDS) stopRec();
   }, 100);
