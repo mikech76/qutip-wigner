@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.7";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.7";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.7";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.7";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.7";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.7";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.8";
+import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.8";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.8";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.8";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.8";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.8";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -1551,6 +1551,35 @@ async function share() {
 const parityTables = new Map();
 const parityBenches = new Map();
 
+// The parity table recomputes qutip's numbers in the tab. Running 129x129
+// complex sums on the main thread stalled the animation for two seconds a few
+// seconds after load, so the CPU half runs in its own worker; the GPU half is
+// small and stays here.
+let parityWorker = null;
+let paritySeq = 0;
+const parityPending = new Map();
+
+function parityCPU(params) {
+  if (!parityWorker) {
+    parityWorker = new Worker(new URL(`./lib/wigner_worker.js?v=${REV}`, import.meta.url), { type: "module" });
+    parityWorker.onmessage = (event) => {
+      const done = parityPending.get(event.data.id);
+      if (!done) return;
+      parityPending.delete(event.data.id);
+      done(event.data);
+    };
+    parityWorker.onerror = () => {
+      for (const done of parityPending.values()) done(null);
+      parityPending.clear();
+    };
+  }
+  const id = ++paritySeq;
+  return new Promise((resolve) => {
+    parityPending.set(id, resolve);
+    parityWorker.postMessage({ ...params, id });
+  });
+}
+
 async function parityCheck() {
   const body = el("parityBody");
   let ref;
@@ -1578,27 +1607,25 @@ async function parityCheck() {
 
   for (const c of cases) {
     const N = c.N ?? ref.N;
-    const base = c.kind === "cat" ? cat(N, ref.alpha)
-      : c.kind === "fock" ? fock(N, c.n)
-      : c.kind === "squeezed" ? squeezed(N, c.r, c.theta)
-      : coherent(N, ref.alpha);
-    const psi = kerr(base, c.phase);
-    const rho = density(psi);
-
-    const t0 = performance.now();
-    const Wc = wignerClenshaw(rho.re, rho.im, N, xr, yr, tableFor(N));
-    const cpuMs = performance.now() - t0;
-    let maxCpu = 0;
-    for (let j = 0; j < idx.length; j++) {
-      for (let i = 0; i < idx.length; i++) {
-        const a = Wc[idx[j] * G + idx[i]];
-        const b = c.w[j][i];
-        maxCpu = Math.max(maxCpu, Math.abs(a - b));
-      }
+    const data = await parityCPU({
+      kind: c.kind, alpha: ref.alpha, n: c.n, r: c.r, theta: c.theta,
+      t: c.phase, N, grid: G, lim: LIMR,
+      parity: { w: Float64Array.from(c.w.flat()), side: c.w.length, step: sample },
+    });
+    if (!data) {
+      body.innerHTML = `<tr><td colspan="3" class="muted">reference not found</td></tr>`;
+      return;
     }
+    const cpuMs = data.ms;
+    const maxCpu = data.cpu;
 
     let maxGpu = null;
     if (gpu) {
+      const base = c.kind === "cat" ? cat(N, ref.alpha)
+        : c.kind === "fock" ? fock(N, c.n)
+        : c.kind === "squeezed" ? squeezed(N, c.r, c.theta)
+        : coherent(N, ref.alpha);
+      const rho = density(kerr(base, c.phase));
       let pb = parityBenches.get(N);
       if (!pb) {
         const cv = document.createElement("canvas");
