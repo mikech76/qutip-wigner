@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.12";
-import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.12";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.12";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.12";
-import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.12";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.12";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.13";
+import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.13";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.13";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.13";
+import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.13";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.13";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -1905,9 +1905,9 @@ function resetAll() {
   peaks = [];
   peakKey = "";
   qNormDirty = true;
+  applyStateToControls();
   if (gpu && bench) rebuild();
   else makeGrid(state.grid);
-  applyStateToControls();
   applyTheme(state.theme);
   hashState.sync(state, { force: true });
   toast(t("resetDone"));
