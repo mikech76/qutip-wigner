@@ -364,7 +364,7 @@ main {
 .timeRow { gap: 10px; }
 .timeRow input { flex: 1; }
 .unit { font-size: 11px; color: var(--muted); min-width: 18px; text-align: right; }
-.timeSec { min-width: 58px; text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.timeSec { width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
 
 button.icon {
   width: 34px;

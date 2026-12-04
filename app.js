@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.11";
-import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.11";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.11";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.11";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.11";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.11";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.12";
+import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.12";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.12";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.12";
+import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.12";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.12";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -16,6 +16,8 @@ const N_SQUEEZED = 120;
 const LIM = 5.5;
 const TAU = 2 * Math.PI;
 const REV = new URL(import.meta.url).searchParams.get("v") || "dev";
+
+const hashState = new HashState();
 
 const state = {
   kind: "coherent",
@@ -145,6 +147,9 @@ function applyLang(lang) {
   document.documentElement.lang = lang;
   for (const node of document.querySelectorAll("[data-i18n]")) {
     node.textContent = t(node.dataset.i18n);
+  }
+  for (const node of document.querySelectorAll("[data-i18n-title]")) {
+    node.title = t(node.dataset.i18nTitle);
   }
   syncTabUi();
   renderSubtitle();
@@ -1041,8 +1046,23 @@ function chiSeconds() {
 function renderTimeSeconds() {
   const node = el("timeSec");
   if (!node) return;
+  const rate = ((state.rate * Math.PI) / 180) / patternTurn();
   const v = chiSeconds();
-  node.textContent = v >= 100 ? `${Math.round(v)} s` : `${v.toFixed(1)} s`;
+  node.max = String(Math.max(1, Math.round(TAU / Math.max(1e-9, rate))));
+  setNum("timeSec", String(Math.round(v)));
+}
+
+function setTimeFromSeconds() {
+  const node = el("timeSec");
+  const s = Number(node.value);
+  if (!Number.isFinite(s)) { renderTimeSeconds(); return; }
+  const rate = ((state.rate * Math.PI) / 180) / patternTurn();
+  state.t = Math.max(0, Math.min(TAU, s * rate));
+  el("time").value = state.t.toFixed(3);
+  qNormDirty = true;
+  cpuResult = null;
+  renderTimeSeconds();
+  hashState.sync(state, { force: true });
 }
 
 function advance(dt) {
@@ -1078,6 +1098,7 @@ function loop(now) {
   }
   render(now);
   renderTimeSeconds();
+  hashState.sync(state);
   updateBadge();
   requestAnimationFrame(loop);
 }
@@ -1092,6 +1113,7 @@ function setSeg(container, key, value) {
 
 function wireControls() {
   el("langToggle").onclick = () => applyLang(state.lang === "ru" ? "en" : "ru");
+  el("reset").onclick = resetAll;
   el("themeToggle").onclick = () => applyTheme(state.theme === "light" ? "dark" : "light");
 
   for (const b of document.querySelectorAll("#kindSeg button")) {
@@ -1153,6 +1175,7 @@ function wireControls() {
     renderTimeSeconds();
     cpuResult = null;
   };
+  el("timeSec").onchange = setTimeFromSeconds;
 
   el("rate").oninput = (e) => {
     state.rate = Number(e.target.value);
@@ -1658,7 +1681,7 @@ function composeRecording(now) {
 }
 
 async function share() {
-  const url = location.href.split("#")[0] + buildHash(state);
+  const url = location.href.split("#")[0] + hashState.serialize(state);
   let copied = false;
   try { await navigator.clipboard.writeText(url); copied = true; } catch { /* blocked */ }
   if (typeof navigator.share === "function") {
@@ -1839,14 +1862,7 @@ async function autoTuneGrid() {
 
 // ------------------------------------------------------------------ boot
 
-async function boot() {
-  const cfg = demoConfig(parseHash());
-  const { play, ...rest } = cfg;
-  Object.assign(state, rest);
-  if (play !== undefined) state.playing = play;
-  if (!cfg.lang) state.lang = detectLang();
-  state.theme = cfg.theme || localStorage.getItem("theme") || "light";
-
+function applyStateToControls() {
   applyLang(state.lang);
   el("alpha").value = state.alpha;
   setNum("alphaOut", state.alpha.toFixed(2));
@@ -1868,7 +1884,6 @@ async function boot() {
   el("opacity").value = String(Math.round(state.opacity * 100));
   setNum("opacityOut", String(Math.round(state.opacity * 100)));
   el("grid").value = String(state.grid);
-  el("rev").textContent = REV;
   setSeg(el("kindSeg"), "kind", state.kind);
   setSeg(el("viewSeg"), "view", state.view);
   setSeg(el("modeSeg"), "mode", state.mode);
@@ -1879,9 +1894,32 @@ async function boot() {
   setNum("squeezeROut", state.r.toFixed(2));
   el("squeezeTheta").value = state.theta;
   setNum("squeezeThetaOut", state.theta.toFixed(2));
-  // the hash can ask for a squeezed state, which needs a different cutoff
   tables = makeTables(levels());
   updatePlayButton();
+}
+
+function resetAll() {
+  const keep = { lang: state.lang, theme: state.theme };
+  Object.assign(state, DEFAULTS, keep);
+  cpuResult = null;
+  peaks = [];
+  peakKey = "";
+  qNormDirty = true;
+  if (gpu && bench) rebuild();
+  else makeGrid(state.grid);
+  applyStateToControls();
+  applyTheme(state.theme);
+  hashState.sync(state, { force: true });
+  toast(t("resetDone"));
+}
+
+async function boot() {
+  const cfg = hashState.read();
+  Object.assign(state, cfg);
+  if (cfg.lang === undefined) state.lang = detectLang();
+  if (cfg.theme === undefined) state.theme = localStorage.getItem("theme") || "light";
+
+  applyStateToControls();
 
   applyTheme(state.theme);
   await setupCanvas();
@@ -1896,6 +1934,7 @@ async function boot() {
 
   window.__app = { state, buildState, density, qNorm: () => qNorm, checkerAngle: () => 0, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, qfunc, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
 
+  hashState.sync(state, { force: true });
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
   setTimeout(checkVersion, 1200);
