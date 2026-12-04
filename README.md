@@ -1,58 +1,113 @@
 # Wigner bench
 
-A browser implementation of `qutip.wigner(..., method="clenshaw")`, with a live 3D
-surface and the same numbers as QuTiP.
+A browser bench for the Wigner and Husimi Q functions of quantum states,
+published at https://mikech76.github.io/qutip-wigner/
 
-**Try it: https://mikech76.github.io/qutip-wigner/**
+QuTiP is the Python library for quantum dynamics. This page is a small,
+self-contained demonstration of two of its continuous-variable outputs, not a
+replacement for QuTiP: `qutip.wigner(..., method="clenshaw")` and
+`qutip.qfunc`. Both are computed in float64 on the CPU and in float32 on the
+GPU (WebGPU), checked against QuTiP, and drawn as live 2D/3D surfaces. It also
+exports the same numbers a QuTiP user would otherwise get from the library plus
+`numpy.savetxt`.
 
-![Schrödinger cat state on the 3D surface](media/wigner.png)
+The demo runs a truncated Fock state under `H = chi * n^2` and lets you switch
+between the signed Wigner function and the non-negative Husimi Q. Everything
+runs locally; imported data are never uploaded.
 
-## What it is
+## What a QuTiP user actually gets
 
-The page shows the Wigner function of a truncated Fock state evolving under
-`H = chi * n^2` (Kerr). Four starting states: coherent, Schrödinger cat, Fock
-and squeezed vacuum. You can pause, scrub time, rotate the surface, switch to a
-flat 2D view, export the result, or import a density matrix from your own script.
+QuTiP is cited 5000+ times; the standard continuous-variable outputs are the
+Wigner matrix, expectation values and figures. This tool produces:
 
-The evolution is real, not a parameter animation: each Fock level picks up the
-phase `exp(-i * chi * t * n^2)`, which is the exact solution for this Hamiltonian.
+| output | file | what it is |
+|---|---|---|
+| W matrix | `wigner_*.csv` | rows are p, columns are x, same layout as `qutip.wigner` |
+| everything | `wigner_*.json` | grid, parameters, moments, integral, negativity, W |
+| figure | `wigner_*.svg` | vector contour plot, opens in Inkscape/Illustrator |
+| screenshot | `wigner_*.png` | the current view |
+| video | `wigner_*.mp4` / `.webm` | a recording of the stage with the caption burned in, H.264 at >= 1280 px |
 
-<p>
-<img src="media/dark.png" width="49%">
-<img src="media/flat.png" width="49%">
-</p>
+Scalars on the page: `<n>`, `var(n)`, `min W`, `max W`, the negativity
+`(∫|W| dx dp - ∫W dx dp) / 2 = ∫_{W<0}|W| dx dp`, and `∫W dx dp` as a
+normalisation check.
 
-## Where the math comes from
+## States
 
-`lib/wigner.js` and the compute shader in `lib/shaders.js` are a port of
-`_wigner_clenshaw` and `_wig_laguerre_val` from `qutip/wigner.py`. Same
-two-stage recurrence, not a rewrite: the state-dependent coefficients are
-prepared in f64, then the loop is rearranged so the GPU can run it in parallel.
+| state | what the page builds |
+|---|---|
+| coherent | `qt.coherent(N, alpha)` |
+| cat | `(|alpha> + |-alpha>) / sqrt(2)`, normalised by hand |
+| Fock | `qt.basis(N, n)` |
+| squeezed | `qt.squeeze(N, r e^{i theta}) * qt.basis(N, 0)` |
 
-QuTiP walks the diagonals of rho in Python and allocates a numpy array per
-diagonal. That is where its time goes on large grids, and why the port is fast.
+All of them then evolve under `H = chi * n^2`, which is a phase per Fock level.
 
-Squeezing is the one state where the textbook formula is not what QuTiP returns.
-`qt.squeeze(N, z)` exponentiates the *truncated* generator
-`0.5 z* a^2 - 0.5 z a^dag^2`, which is unitary on the N-level space; the closed
-form is the infinite state cut at N, with norm 0.9545 at N=40, r=2 instead of 1.
-The page exponentiates the truncated matrix too (even subspace, scaling and
-squaring) and matches `qt.squeeze(N, z) * basis(N, 0)` to 2e-14. Squeezing runs
-on 120 levels instead of 40: at r=2 the mean photon number is 10.15 at N=40,
-12.54 at N=80 and 13.03 at N=120, against the exact 13.15.
+Squeezing needed care. `qt.squeeze` exponentiates the *truncated* generator
+`0.5 z* a^2 - 0.5 z a^dag^2`, which is unitary on the N-level space. The
+textbook closed form `sqrt(1/cosh r) sum (-e^{i theta} tanh r)^m
+sqrt((2m)!)/(2^m m!) |2m>` is the infinite-dimensional state cut at N, and it is
+not the same thing: at N=40, r=2 it has norm 0.9545, while qutip's has norm
+exactly 1, and the amplitudes differ by 0.0877. So the page exponentiates the
+matrix too (on the even subspace, scaling and squaring with 18 Taylor terms),
+and matches `qt.squeeze(N, z) * basis(N, 0)` to 2e-14 over N=40/80/120 and
+several r and theta. A complex z is a phase, `psi(theta)_n = e^{i theta n/2}
+psi(0)_n`, exact because `R a R^dag = e^{i theta} a` for `R = exp(-i theta n)`.
 
-## Accuracy
+The cutoff is per state: 40 levels for coherent/cat/Fock, 120 for squeezed.
+Here is why, at r=2, comparing W with the 240-level result on 129x129, +-8:
 
-129x129, N=40, same grid and same state, against `qutip.wigner` 5.3.1:
+| N | <n> | max abs W - W(N=240) |
+|---:|---:|---:|
+| 40 | 10.153 | 0.0930 |
+| 80 | 12.537 | 0.0358 |
+| 120 | 13.025 | 0.0143 |
+| 160 | 13.127 | 0.0049 |
 
-| path | max abs difference |
-|---|---:|
-| CPU f64 | 5.0e-13 (the rounding of the stored reference) |
-| GPU f32 | 1.6e-7 |
+The exact value is `sinh^2 r = 13.154`. Even 120 levels is 4.5% off the peak,
+and that is visible: a squeezed state at r=2 spills outside the +-5.5 window
+(`∫W = 0.71` there), and the truncation leaves W slightly negative far from the
+origin. Both are properties of the truncated state, not rendering artifacts -
+qutip returns the same numbers, which is what the parity table checks.
 
-The page recomputes this table in your browser on load, for seven states, so you
-do not have to trust the numbers above. The squeezed row is at N=120, which is
-its own cutoff; it reads 3.5e-15 in float64 and 2.3e-7 in float32.
+## Parity
+
+`docs/lib/wigner.js` is a line-by-line port of `_wigner_clenshaw` and
+`_wig_laguerre_val` from `qutip/wigner.py`. The coefficient tables are built
+once in f64.
+
+* CPU f64 vs `qutip.wigner`, 129x129, N=40: **5.0e-13**, which is the rounding
+  of the stored reference (12 decimals), not a real difference.
+* GPU f32 (WGSL, same recursion): **1.6e-7** max abs where the function is
+  non-zero. f32 has 24 bits of mantissa; the Clenshaw sum is stable enough that
+  the error stays at the relative 1e-6 level even though the intermediate terms
+  reach 1e19.
+
+The parity table on the page recomputes both numbers in the tab on load.
+
+## Husimi Q
+
+The second tab computes the Husimi Q function on the same grid and with the
+same phase-space convention as `qutip.qfunc`:
+
+```
+Q(x,y) = (1 / 2*pi) * |<alpha|psi>|^2,   alpha = 0.5 * sqrt(2) * (x + i*y)
+```
+
+CPU f64 and WGSL f32; the shader builds the coherent-state coefficients by
+recurrence, so no factorials or large powers are formed. Q is non-negative, so
+the surface uses a separate teal-to-gold palette and the legend has no negative
+side.
+
+* GPU f32 vs `qutip.qfunc` on a cat state, alpha = 2.5, chi*t = 1.57, 256x256,
+  N = 40: max abs difference **1.4e-7**, max Q difference 3.6e-8, integral
+  0.97652 on both (the grid is finite and N = 40).
+* The imported W matrix is Wigner-only; importing it switches back to the
+  Wigner tab.
+* Q is a Gaussian-smoothed W. The cat interference fringes become two broad
+  lobes, a Fock state is a ring, a squeezed state is an ellipse. Wigner still
+  shows the negativity and the fringes; Q shows the probability density of
+  finding the state in a coherent state.
 
 ## Speed
 
@@ -66,102 +121,66 @@ Same machine, same state, N=40, `method="clenshaw"`, medians after warmup
 | 512x512 | 7472 ms | 5.0 ms (1494x) | 2.38 ms (3140x) |
 
 The middle column is the fair comparison with `qutip.wigner`, which returns an
-array: it includes copying the whole matrix back to JavaScript. The right
-column is what the page does for the animation - the matrix never leaves the
-GPU, the surface is drawn straight from the compute buffer.
+array: it includes copying the whole matrix back. The right column is what the
+page does for the animation - the matrix never leaves the GPU.
 
-## Results you can take away
+## Layout
 
-What `qutip.wigner` plus `numpy.savetxt` would give you:
+```
+docs/
+  index.html, app.js, styles.css
+  lib/physics.js    states (incl. the truncated squeeze generator), Kerr, density, moments
+  lib/wigner.js     f64 port of qutip's clenshaw recursion and qfunc + tables
+  lib/shaders.js    WGSL: compute (clenshaw and Husimi Q), 3D surface, 2D flat, reduction
+  lib/gpu.js        WebGPU device, pipelines, camera, readback
+  lib/export.js     CSV / JSON / PNG / SVG contours
+  lib/i18n.js, lib/urlparams.js
+  ref/qutip_ref.json  sampled qutip.wigner values for the live parity table
+  tools/wigner_cli.mjs        source
+  tools/wigner_cli.bundle.mjs single-file build for download
+test/
+  ref.py            regenerates ref.json from qutip
+  make_ref.py       regenerates docs/ref/qutip_ref.json (the live parity table)
+  squeezed.py       regenerates squeezed_ref.json from qutip
+  squeezed.mjs      squeezed state vectors vs qt.squeeze, N=40/80/120, several r/theta
+  squeezed_ui.mjs   switching states rebuilds the bench at the right cutoff
+  parity.mjs        CPU f64 vs ref.json
+  gpu_parity.mjs    WGSL in headless Edge vs ref.json
+  view.mjs          timings and screenshots
+  app.mjs           loads the page, reports badge/stats/parity/errors
+  q_tab.mjs         opens the Q tab, reports legend/stats/caption/errors
+  q_switch.mjs      switches Wigner/Q, downloads the Q CSV and checks the header
+  exports.mjs       clicks CSV/JSON/PNG/share and checks the files
+  i18n.mjs          every data-i18n key exists in both languages, no duplicates
+```
 
-- **CSV** - the W matrix in the same layout (rows are p, columns are x)
-- **JSON** - grid, parameters, moments, integral, negativity, W
-- **SVG** - vector contour lines, opens in Inkscape or Illustrator
-- **PNG** - the current view with a caption burned in; the caption can be turned off
-- **MP4 / WebM** - the camera button on the stage records it, caption included:
-  pause, scrub, draw the level line, switch the checkerboard and the light while
-  it runs, stop when you are done, then download or delete. Chromium records
-  H.264 at 1280 px wide or more.
-
-On screen, live: `<n>`, `var(n)`, `min/max W`, the negativity
-`(integral(|W|) - integral(W)) / 2 dx dp`, the integral itself as a
-normalisation check, and the Fock distribution.
-
-## Bring your own data
-
-Since 1.6 you can drop in your own result instead of the three built-in states:
-a density matrix (`rho_re` / `rho_im`), Fock amplitudes, a precomputed Wigner
-matrix in the same JSON the page exports, or the CSV the page itself produces.
-The grid is optional, hermiticity is checked (and reported, not silently fixed),
-and the numbers on the right are recomputed from what you loaded.
-
-That is the part that turns the demo into something you can use on a result from
-your own script: compute rho in Python, export it, look at it from any angle,
-find the extrema, take a figure.
-
-## Also in the page
-
-- 3D surface with orbit, zoom, transparency, and a light that can orbit on its own
-- a checkerboard fixed in phase space, with a size slider; the figures shear under
-  `H = chi n^2` rather than rotate rigidly, so a turning grid would be misleading
-- a level line that follows the cursor, like a contour on a map
-- local extrema with values, picked by topographic prominence, so a bump on the
-  shoulder of a taller one is not marked
-- light and dark theme; the light one is the default
-- the grid is chosen automatically on first load by measuring the GPU time, so a
-  phone starts at 192 or 128 instead of a slideshow at 384
-
-## Command line
-
-The same modules run in Node, without a browser:
+## Run
 
 ```bash
-curl -O https://mikech76.github.io/qutip-wigner/tools/wigner_cli.bundle.mjs
-node wigner_cli.bundle.mjs --kind cat --alpha 2 --grid 256 --csv w.csv --svg w.svg
-node wigner_cli.bundle.mjs --kind coherent --t 1.5708 --device gpu --json w.json
-node wigner_cli.bundle.mjs --kind squeezed --r 1.5 --theta 0.8 --grid 256 --csv w.csv
+node test/parity.mjs          # CPU f64 vs qutip
+node test/gpu_parity.mjs      # WGSL vs qutip, in headless Edge
+node test/view.mjs            # ms/frame at 128..512
+node test/app.mjs             # the page itself
+node test/exports.mjs         # the download buttons
+node test/squeezed.mjs        # qt.squeeze parity, 40 cases
+cd docs && node tools/wigner_cli.mjs --kind cat --alpha 2 --grid 256 --csv w.csv
 ```
 
-`--device gpu` needs Playwright and a Chromium-based browser, because Node has
-no WebGPU. The CPU path needs nothing but Node.
-
-## Files
-
-```
-index.html, app.js, styles.css
-lib/physics.js     states (incl. the truncated squeeze generator), Kerr, density
-lib/wigner.js      f64 port of the Clenshaw recursion + coefficient tables
-lib/shaders.js     WGSL: compute, 3D surface, 2D flat, reduction
-lib/gpu.js         device, pipelines, camera, readback
-lib/export.js      CSV / JSON / PNG / SVG, CLI bundle
-lib/i18n.js        ru / en
-ref/qutip_ref.json sampled qutip.wigner values for the live parity table
-tools/             console runner
-```
+`test/ref.py` needs `qutip` and regenerates `test/ref.json`; the page reads the
+smaller `docs/ref/qutip_ref.json` (every 4th point, 33x33 per case).
 
 ## Limits
 
-- the built-in state generation and time evolution cover pure states under
-  `H = chi * n^2` only, with a Fock cutoff of 40 levels (120 for squeezing)
-- imported density matrices, amplitudes and precomputed Wigner grids can be
-  viewed and exported, but they are not time-evolved
-- the GPU path is float32, so it is an approximation of the float64 one by about 1e-7
-- not a replacement for `mesolve` or for arbitrary Hamiltonians
-
-## Roadmap
-
-1. Husimi Q, switchable with Wigner on the same state
-2. density matrix heatmap next to the Fock distribution
-3. decoherence / Lindblad, as a separate tab
-
-The order is not fixed. If a particular QuTiP calculation is slow in your work,
-say so - that is the best argument for what to build next.
-
-## Licence and credits
-
-MIT for this project, see `LICENSE.txt`. The Wigner algorithm is QuTiP's, under
-BSD-3-Clause, see `NOTICE.txt`.
-
-Author: Mikech76 - https://github.com/mikech76/qutip-wigner
-
-Built with an AI assistant; every number was checked against QuTiP.
+* Pure states only, and only `H = chi * n^2`. No `mesolve`, no arbitrary
+  Hamiltonians.
+* The Fock cutoff is 40 levels, 120 for squeezing; the UI does not expose it.
+* GPU is f32 by construction (WGSL has no f64), so the GPU path is an
+  approximation of the f64 one, by about 1e-7.
+* The 3D view needs WebGPU; without it the page falls back to a CPU 2D heatmap.
+* The video is recorded with MediaRecorder from a 2D canvas that the page
+  draws every frame: the WebGPU canvas plus the caption box, so the file says
+  what the page says. It runs in real time (a slow GPU gives a choppy file, not
+  a slow one). The legend and the tooltips are not in it.
+* The negativity is |W| integrated over the negative region inside the finite
+  window. A state that spills outside the window (a squeezed one at large r)
+  loses the same mass from `∫W`, and the page shows that number next to it.

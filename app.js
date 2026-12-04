@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.8";
-import { makeTables, wignerClenshaw } from "./lib/wigner.js?v=1.9.8";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.8";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.8";
-import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.8";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.8";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.11";
+import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.11";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.11";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.11";
+import { parseHash, demoConfig, buildHash, DEFAULTS } from "./lib/urlparams.js?v=1.9.11";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.11";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -48,6 +48,26 @@ const levels = () => (state.kind === "squeezed" ? N_SQUEEZED : N_DEFAULT);
 
 const el = (id) => document.getElementById(id);
 const t = (key) => strings[state.lang][key] ?? key;
+const isQ = () => state.tab === "q";
+const field = () => (isQ() ? "Q" : "W");
+const Q_SCALE = 0.16;
+let qNorm = Q_SCALE;
+let qNormDirty = true;
+const qScale = () => Math.max(qNorm, 0.02);
+const zScale = () => (isQ() ? Math.min(8, Math.max(1.5, 0.55 / qScale())) : 1.75);
+
+// Coarse Q maximum for the display scale. It runs only when the state
+// parameters change, not every frame: a smooth per-frame chase made the
+// surface visibly grow/shrink after a slider move.
+function estimateQMax(psi, N, grid = 48) {
+  const xs = new Float64Array(grid);
+  const step = (2 * LIM) / (grid - 1);
+  for (let i = 0; i < grid; i++) xs[i] = -LIM + i * step;
+  const q = qfunc(psi.re, psi.im, N, xs, xs);
+  let mx = 0;
+  for (let i = 0; i < q.length; i++) if (q[i] > mx) mx = q[i];
+  return mx * 1.02;
+}
 
 let gpu = null;
 let bench = null;
@@ -101,6 +121,24 @@ function applyTheme(theme) {
   if (bench) bench.setTheme(theme === "light");
 }
 
+function syncTabUi() {
+  const q = isQ();
+  const labels = document.querySelectorAll(".legend .legendLabel");
+  if (labels[0]) labels[0].textContent = t(q ? "legendQLow" : "legendNeg");
+  if (labels[1]) labels[1].textContent = t(q ? "legendQHigh" : "legendPos");
+  const hint = document.querySelector('[data-i18n="resultsHint"]');
+  if (hint) hint.textContent = t(q ? "resultsHintQ" : "resultsHint");
+  for (const b of document.querySelectorAll("#tabs button")) {
+    b.classList.toggle("on", b.dataset.tab === state.tab);
+  }
+}
+
+function renderSubtitle() {
+  const node = el("subtitle");
+  if (!node) return;
+  node.innerHTML = `<a href="https://github.com/mikech76/qutip-wigner" target="_blank" rel="noopener">${t("subtitlePrefix")}</a>${t("subtitleRest")}`;
+}
+
 function applyLang(lang) {
   state.lang = lang;
   localStorage.setItem("lang", lang);
@@ -108,6 +146,8 @@ function applyLang(lang) {
   for (const node of document.querySelectorAll("[data-i18n]")) {
     node.textContent = t(node.dataset.i18n);
   }
+  syncTabUi();
+  renderSubtitle();
   const toggle = el("langToggle");
   if (toggle) {
     toggle.textContent = lang.toUpperCase();
@@ -220,6 +260,7 @@ function requestCPU() {
     N: levels(),
     grid: state.grid,
     lim: LIM,
+    mode: isQ() ? "q" : "wigner",
   });
 }
 
@@ -238,9 +279,9 @@ function cameraEye() {
 function aimCamera() {
   const lightAz = (state.lightDeg * Math.PI) / 180;
   if (state.view === "3d") {
-    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: 0, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0 });
+    bench.setCamera({ eye: cameraEye(), target: [0, 0, 0], fov: 0.85, zScale: zScale(), extent: 1, lightAz, gridOn: state.gridOn, opacity: state.opacity, checkerAngle: 0, checkerCells: state.checkerCells, iso: state.iso, isoOn: state.isoOn ? 1 : 0, qMode: isQ() ? 1 : 0, qScale: qScale() });
   } else {
-    bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: 1.75, extent: 1, lightAz, gridOn: state.gridOn, opacity: 1 });
+    bench.setCamera({ eye: [0, 0, 3], target: [0, 0, 0], fov: 0.85, zScale: zScale(), extent: 1, lightAz, gridOn: state.gridOn, opacity: 1, qMode: isQ() ? 1 : 0, qScale: qScale() });
   }
 }
 
@@ -377,6 +418,7 @@ async function handleImport(file) {
 }
 
 function setImported(obj, name) {
+  if (isQ()) { state.tab = "wigner"; syncTabUi(); }
   imported = { ...obj, name };
   const sel = el("grid");
   if (![...sel.options].some((o) => Number(o.value) === imported.nx)) {
@@ -426,14 +468,23 @@ function render(now) {
   if (imported) { renderImported(); return; }
   const psi = buildState();
   lastStats = moments(psi);
+  const mode = isQ() ? "q" : "wigner";
+  if (isQ() && qNormDirty) {
+    qNorm = Math.max(estimateQMax(psi, levels()), 0.02);
+    qNormDirty = false;
+  }
 
   const t0 = performance.now();
 
   if (state.mode === "gpu" && bench) {
-    const rho = density(psi);
-    bench.setState(Float32Array.from(rho.re), Float32Array.from(rho.im));
+    if (mode === "q") {
+      bench.setState(Float32Array.from(psi.re), Float32Array.from(psi.im));
+    } else {
+      const rho = density(psi);
+      bench.setState(Float32Array.from(rho.re), Float32Array.from(rho.im));
+    }
     aimCamera();
-    bench.frame(state.view);
+    bench.frame(state.view, { mode });
     if (!probeBusy && now - lastProbe > 1200) {
       probeBusy = true;
       lastProbe = now;
@@ -455,7 +506,7 @@ function render(now) {
     }
   } else {
     requestCPU();
-    if (cpuResult && cpuResult.grid === state.grid) {
+    if (cpuResult && cpuResult.grid === state.grid && cpuResult.mode === mode) {
       live = {
         min: cpuResult.min,
         max: cpuResult.max,
@@ -468,7 +519,7 @@ function render(now) {
         aimCamera();
         bench.frame(state.view, { compute: false });
       } else {
-        drawFlat2D(W, state.grid, state.grid);
+        drawFlat2D(W, state.grid, state.grid, isQ());
       }
       stateMs = cpuResult.ms;
     } else if (bench) {
@@ -489,7 +540,12 @@ function render(now) {
 }
 
 const COLORS = { pos: [255, 148, 41], neg: [46, 140, 255], zero: [15, 18, 26] };
-function colorFor(w) {
+function colorFor(w, q = false, scale = Q_SCALE) {
+  if (q) {
+    const t = Math.max(0, Math.min(1, w / scale));
+    const a = Math.pow(t, 0.72);
+    return [15 + Math.round(240 * a), 18 + Math.round(202 * a), 26 + Math.round(76 * a)];
+  }
   const v = Math.max(-1, Math.min(1, w / 0.32));
   const a = Math.pow(Math.abs(v), 0.85);
   const c = v >= 0 ? COLORS.pos : COLORS.neg;
@@ -497,14 +553,15 @@ function colorFor(w) {
 }
 
 let off = null;
-function drawFlat2D(W, nx, ny) {
+function drawFlat2D(W, nx, ny, q = false) {
+  const scale = q ? qScale() : 0.32;
   if (!off) off = document.createElement("canvas");
   off.width = nx; off.height = ny;
   const octx = off.getContext("2d");
   const img = octx.createImageData(nx, ny);
   for (let iy = 0; iy < ny; iy++) {
     for (let ix = 0; ix < nx; ix++) {
-      const [r, g, b] = colorFor(W[iy * nx + ix]);
+      const [r, g, b] = colorFor(W[iy * nx + ix], q, scale);
       const o = (iy * nx + ix) * 4;
       img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
     }
@@ -581,12 +638,12 @@ function prominent(W, G, sign) {
   return out;
 }
 
-function findPeaks(W, G) {
+function findPeaks(W, G, q = false) {
   let maxAbs = 0;
   for (let i = 0; i < W.length; i++) maxAbs = Math.max(maxAbs, Math.abs(W[i]));
   const threshold = maxAbs * 0.08;
 
-  const all = [...prominent(W, G, 1), ...prominent(W, G, -1)]
+  const all = (q ? [...prominent(W, G, 1)] : [...prominent(W, G, 1), ...prominent(W, G, -1)])
     .filter((c) => c.prom > threshold)
     .sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
 
@@ -615,7 +672,7 @@ async function ensureSurface() {
   try {
     const W = state.mode === "cpu" && cpuResult ? new Float32Array(cpuResult.W) : await bench.readback();
     surfaceW = W;
-    peaks = state.peaks ? findPeaks(W, state.grid) : [];
+    peaks = state.peaks ? findPeaks(W, state.grid, isQ()) : [];
     peakKey = key;
   } catch {
     /* a readback can race with the reduction; try again next frame */
@@ -638,7 +695,7 @@ function heightAt(x, y) {
   const a = surfaceW[y0 * state.grid + x0], b = surfaceW[y0 * state.grid + x1];
   const c = surfaceW[y1 * state.grid + x0], d = surfaceW[y1 * state.grid + x1];
   const w = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
-  return { h: w * 1.75, w };
+  return { h: w * zScale(), w };
 }
 
 // Where on the surface is the cursor? March the ray, then bisect the crossing
@@ -697,7 +754,7 @@ function pickSurface(clientX, clientY) {
 }
 
 function peakCopy(p) {
-  return `W = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} ${paramText()}, grid ${state.grid}, N ${levels()}`;
+  return `${field()} = ${p.v.toFixed(4)} at x = ${(p.x * 5.5).toFixed(3)}, p = ${(p.y * 5.5).toFixed(3)}, chi*t = ${state.t.toFixed(4)} (${(state.t / Math.PI).toFixed(3)} pi), ${state.kind} ${paramText()}, grid ${state.grid}, N ${levels()}`;
 }
 
 let toastTimer = null;
@@ -714,7 +771,7 @@ function toast(text) {
 function peakVisible(p) {
   if (!surfaceW) return true;
   const eye = cameraEye();
-  const z = p.v * 1.75;
+  const z = p.v * zScale();
   const steps = 64;
   let prev = null;
   for (let i = 1; i <= steps; i++) {
@@ -725,7 +782,7 @@ function peakVisible(p) {
     if (x <= -1 || x >= 1 || y <= -1 || y >= 1) { prev = null; continue; }
     const gx = Math.round((x / 2 + 0.5) * (state.grid - 1));
     const gy = Math.round((y / 2 + 0.5) * (state.grid - 1));
-    const h = surfaceW[gy * state.grid + gx] * 1.75;
+    const h = surfaceW[gy * state.grid + gx] * zScale();
     const diff = zr - h;
     // the sheet crosses the ray before the point: it is behind a hump
     if (prev !== null && Math.sign(diff) !== Math.sign(prev) && i < steps - 1) return false;
@@ -739,7 +796,7 @@ let peaksKey = "";
 function projectPeak(p) {
   const rect = canvas.getBoundingClientRect();
   const vp = mul(perspective(0.85, rect.width / Math.max(1, rect.height), 0.05, 60), lookAt(cameraEye(), [0, 0, 0], [0, 0, 1]));
-  const z = p.v * 1.75;
+  const z = p.v * zScale();
   const cx = vp[0] * p.x + vp[4] * p.y + vp[8] * z + vp[12];
   const cy = vp[1] * p.x + vp[5] * p.y + vp[9] * z + vp[13];
   const cw = vp[3] * p.x + vp[7] * p.y + vp[11] * z + vp[15];
@@ -770,7 +827,7 @@ function renderPeaks() {
       peakScreen.push({ i, x: at.sx, y: at.sy });
       const cls = p.v < 0 ? "peak neg" : "peak";
       const copy = peakCopy(p);
-      parts.push(`<div class="${cls}" data-i="${i}" style="left:${at.sx.toFixed(1)}px;top:${at.sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>W = ${p.v.toFixed(3)}</span></div>`);
+      parts.push(`<div class="${cls}" data-i="${i}" style="left:${at.sx.toFixed(1)}px;top:${at.sy.toFixed(1)}px" data-copy="${copy}"><i class="dot"></i><span>${field()} = ${p.v.toFixed(3)}</span></div>`);
     });
     host.innerHTML = parts.join("");
   }
@@ -836,10 +893,15 @@ function captionLines() {
   const kindKey = state.kind === "cat" ? "kindCatLong" : state.kind === "fock" ? "kindFock"
     : state.kind === "squeezed" ? "kindSqueezedLong" : "kindCoherent";
   const stage = stageLabel();
+  const q = isQ();
+  const label = q ? "Q(x,p)" : "W(x,p)";
+  const tail = q
+    ? `${stage ? stage + " · " : ""}⟨n⟩ = ${lastStats.mean.toFixed(2)} · ∫Q = ${live.integral.toFixed(3)}`
+    : `${stage ? stage + " · " : ""}⟨n⟩ = ${lastStats.mean.toFixed(2)} · negativity = ${live.negativity.toFixed(3)}`;
   return [
-    `W(x,p) · ${t(kindKey)}, ${paramText()}`,
+    `${label} · ${t(kindKey)}, ${paramText()}`,
     `χt = ${state.t.toFixed(3)} (${(state.t / Math.PI).toFixed(2)}π) · ${state.grid}² · N = ${levels()}`,
-    `${stage ? stage + " · " : ""}⟨n⟩ = ${lastStats.mean.toFixed(2)} · negativity = ${live.negativity.toFixed(3)}`,
+    tail,
     "Mikech76 · MIT · mikech76.github.io/qutip-wigner",
   ];
 }
@@ -861,13 +923,14 @@ function setNum(id, text) {
 function renderStats() {
   const box = el("stats");
   box.innerHTML = "";
+  const q = isQ();
   const rows = [
     [t("statMean"), Number.isFinite(lastStats.mean) ? lastStats.mean.toFixed(3) : "—"],
     [t("statVar"), Number.isFinite(lastStats.variance) ? lastStats.variance.toFixed(3) : "—"],
-    [t("statMin"), live.min.toFixed(4)],
-    [t("statMax"), live.max.toFixed(4)],
-    [t("statNeg"), live.negativity.toFixed(4)],
-    [t("statIntegral"), live.integral.toFixed(4)],
+    [t(q ? "statMinQ" : "statMin"), live.min.toFixed(4)],
+    [t(q ? "statMaxQ" : "statMax"), live.max.toFixed(4)],
+    ...(q ? [] : [[t("statNeg"), live.negativity.toFixed(4)]]),
+    [t(q ? "statIntegralQ" : "statIntegral"), live.integral.toFixed(4)],
   ];
   for (const [k, v] of rows) {
     const dt = document.createElement("dt"); dt.textContent = k;
@@ -926,11 +989,19 @@ function renderFockChart(psi) {
   g.fillText("|c_n|²", 2, 10);
 }
 
+const ICON_PLAY = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
+
 function updatePlayButton() {
   const b = el("play");
   b.classList.toggle("on", state.playing);
   b.innerHTML = state.playing ? "&#10074;&#10074;" : "&#9654;";
   b.setAttribute("aria-label", state.playing ? t("pause") : t("play"));
+  const stage = el("playStage");
+  if (stage) {
+    stage.innerHTML = state.playing ? ICON_PAUSE : ICON_PLAY;
+    stage.setAttribute("aria-label", state.playing ? t("pause") : t("play"));
+  }
 }
 
 function updateBadge() {
@@ -958,6 +1029,20 @@ function patternTurn() {
   const mean = Number.isFinite(lastStats.mean) ? lastStats.mean : 0;
   const sd = Number.isFinite(lastStats.variance) ? Math.sqrt(Math.max(0, lastStats.variance)) : 0;
   return Math.max(1, 2 * (mean + sd / 2));
+}
+
+// The slider is chi*t; the readout converts it to the animation seconds at the
+// current speed, which is what a person actually expects to see next to a clock.
+function chiSeconds() {
+  const rate = ((state.rate * Math.PI) / 180) / patternTurn();
+  return state.t / Math.max(1e-9, rate);
+}
+
+function renderTimeSeconds() {
+  const node = el("timeSec");
+  if (!node) return;
+  const v = chiSeconds();
+  node.textContent = v >= 100 ? `${Math.round(v)} s` : `${v.toFixed(1)} s`;
 }
 
 function advance(dt) {
@@ -990,9 +1075,9 @@ function loop(now) {
   if (state.playing) {
     advance(dt);
     el("time").value = state.t.toFixed(3);
-    setNum("timeOut", state.t.toFixed(2));
   }
   render(now);
+  renderTimeSeconds();
   updateBadge();
   requestAnimationFrame(loop);
 }
@@ -1014,6 +1099,7 @@ function wireControls() {
       if (imported) clearImported();
       const previous = levels();
       state.kind = b.dataset.kind;
+      qNormDirty = true;
       setSeg(el("kindSeg"), "kind", state.kind);
       el("alphaRow").hidden = !(state.kind === "coherent" || state.kind === "cat");
       el("fockRow").hidden = state.kind !== "fock";
@@ -1026,12 +1112,14 @@ function wireControls() {
   el("squeezeR").oninput = (e) => {
     if (imported) clearImported();
     state.r = Number(e.target.value);
+    qNormDirty = true;
     setNum("squeezeROut", state.r.toFixed(2));
     cpuResult = null;
   };
   el("squeezeTheta").oninput = (e) => {
     if (imported) clearImported();
     state.theta = Number(e.target.value);
+    qNormDirty = true;
     setNum("squeezeThetaOut", state.theta.toFixed(2));
     cpuResult = null;
   };
@@ -1039,27 +1127,37 @@ function wireControls() {
   el("alpha").oninput = (e) => {
     if (imported) clearImported();
     state.alpha = Number(e.target.value);
+    qNormDirty = true;
     setNum("alphaOut", state.alpha.toFixed(2));
     cpuResult = null;
   };
   el("fockN").oninput = (e) => {
     if (imported) clearImported();
     state.n = Number(e.target.value);
+    qNormDirty = true;
     setNum("fockOut", String(state.n));
     cpuResult = null;
   };
 
-  el("play").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
+  const togglePlay = () => {
+    state.playing = !state.playing;
+    if (!state.playing) qNormDirty = true;
+    updatePlayButton();
+  };
+  el("play").onclick = togglePlay;
+  el("playStage").onclick = togglePlay;
   el("time").oninput = (e) => {
     if (imported) clearImported();
     state.t = Number(e.target.value);
-    setNum("timeOut", state.t.toFixed(2));
+    qNormDirty = true;
+    renderTimeSeconds();
     cpuResult = null;
   };
 
   el("rate").oninput = (e) => {
     state.rate = Number(e.target.value);
     setNum("rateOut", String(state.rate));
+    renderTimeSeconds();
   };
   el("loopOn").onchange = (e) => { state.loop = e.target.checked; };
 
@@ -1106,7 +1204,6 @@ function wireControls() {
   link("fockOut", "fockN");
   link("squeezeROut", "squeezeR");
   link("squeezeThetaOut", "squeezeTheta");
-  link("timeOut", "time");
   link("rateOut", "rate");
   link("lightOut", "light");
   link("checkerOut", "checkerCells");
@@ -1145,7 +1242,7 @@ function wireControls() {
   el("recVideo").onclick = () => {
     if (!lastRec || !lastRec.videoBlob) return;
     const ext = lastRec.mime.startsWith("video/mp4") ? "mp4" : "webm";
-    download(`wigner_${state.kind}_${Math.round(lastRec.seconds)}s.${ext}`, lastRec.videoBlob);
+    download(`${isQ() ? "q" : "wigner"}_${state.kind}_${Math.round(lastRec.seconds)}s.${ext}`, lastRec.videoBlob);
   };
   el("recDelete").onclick = () => {
     lastRec = null;
@@ -1155,15 +1252,27 @@ function wireControls() {
   el("json").onclick = exportJSON;
   el("png").onclick = () => canvasToPNG(
     canvas,
-    `wigner_${state.kind}_${state.t.toFixed(2)}.png`,
+    `${isQ() ? "q" : "wigner"}_${state.kind}_${state.t.toFixed(2)}.png`,
     state.caption ? captionLines() : [],
     state.theme,
   );
   el("share").onclick = share;
 
   for (const b of document.querySelectorAll("#tabs button")) {
-    if (b.disabled) continue;
-    b.onclick = () => { state.tab = b.dataset.tab; };
+    b.onclick = () => {
+      if (state.tab === b.dataset.tab) return;
+      state.tab = b.dataset.tab;
+      qNorm = Q_SCALE;
+      qNormDirty = true;
+      cpuResult = null;
+      peaks = [];
+      peakKey = "";
+      if (imported) clearImported();
+      syncTabUi();
+      renderStats();
+      renderCaption();
+      renderProfiler();
+    };
   }
 
   let downAt = null;
@@ -1206,7 +1315,7 @@ function wireControls() {
         state.iso = state.isoOn ? state.iso + (hit.w - state.iso) * 0.5 : hit.w;
         state.isoOn = true;
         tip.style.display = "block";
-        tip.textContent = `${t("sliceLabel")} W = ${hit.w.toFixed(3)}`;
+        tip.textContent = `${t("sliceLabel")} ${field()} = ${hit.w.toFixed(3)}`;
         tip.style.left = `${e.clientX - canvas.getBoundingClientRect().left + 26}px`;
         tip.style.top = `${e.clientY - canvas.getBoundingClientRect().top + 18}px`;
       } else {
@@ -1266,7 +1375,7 @@ function hoverReadout(e) {
   const psi = buildState();
   const rho = density(psi);
   const w = wignerClenshaw(rho.re, rho.im, levels(), [x], [y], tables)[0];
-  el("readout").textContent = `x=${x.toFixed(2)}  p=${y.toFixed(2)}  W=${w.toFixed(4)}`;
+  el("readout").textContent = `x=${x.toFixed(2)}  p=${y.toFixed(2)}  ${field()}=${w.toFixed(4)}`;
 }
 
 // The Fock cutoff is per state, so switching to or from squeezing resizes the
@@ -1308,25 +1417,37 @@ function currentW() {
   return { promise: bench.readback().then((W) => ({ W, nx: state.grid, ny: state.grid })) };
 }
 
+function currentQ() {
+  const psi = buildState();
+  if (state.mode === "cpu" || !bench) {
+    return { W: qfunc(psi.re, psi.im, levels(), xs, ys), nx: state.grid, ny: state.grid };
+  }
+  return { promise: bench.readback().then((W) => ({ W, nx: state.grid, ny: state.grid })) };
+}
+
 async function exportCSV() {
-  const got = currentW();
+  const q = isQ();
+  const got = q ? currentQ() : currentW();
   const { W, nx, ny } = got.promise ? await got.promise : got;
   const blob = wignerCSV({
     W, nx, ny, x0: -LIM, dx, y0: -LIM, dy,
+    field: q ? "Q" : "W",
     meta: { kind: state.kind, param: paramText(true), N: levels(), chiT: state.t },
   });
-  download(`wigner_${state.kind}_${state.t.toFixed(2)}.csv`, blob);
+  download(`${q ? "q" : "wigner"}_${state.kind}_${state.t.toFixed(2)}.csv`, blob);
 }
 
 async function exportJSON() {
-  const got = currentW();
+  const q = isQ();
+  const got = q ? currentQ() : currentW();
   const { W, nx, ny } = got.promise ? await got.promise : got;
   const blob = wignerJSON({
     W, nx, ny, x0: -LIM, dx, y0: -LIM, dy,
+    field: q ? "Q" : "W",
     meta: { kind: state.kind, param: paramText(true), N: levels(), chiT: state.t },
-    moments: lastStats, integral: live.integral, negativity: live.negativity,
+    moments: lastStats, integral: live.integral, negativity: q ? null : live.negativity,
   });
-  download(`wigner_${state.kind}_${state.t.toFixed(2)}.json`, blob);
+  download(`${q ? "q" : "wigner"}_${state.kind}_${state.t.toFixed(2)}.json`, blob);
 }
 
 // ---------------------------------------------------------------- recording
@@ -1732,7 +1853,7 @@ async function boot() {
   el("fockN").value = state.n;
   setNum("fockOut", String(state.n));
   el("time").value = state.t;
-  setNum("timeOut", state.t.toFixed(2));
+  renderTimeSeconds();
   el("rate").value = state.rate;
   setNum("rateOut", String(state.rate));
   el("loopOn").checked = state.loop;
@@ -1773,7 +1894,7 @@ async function boot() {
 
   if (!cfg.grid && state.mode === "gpu") await autoTuneGrid();
 
-  window.__app = { state, buildState, density, checkerAngle: () => 0, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
+  window.__app = { state, buildState, density, qNorm: () => qNorm, checkerAngle: () => 0, readback: () => bench.readback(), bench: () => bench, tables, wignerClenshaw, qfunc, makeTables, frames: () => __frames, peaks: () => peaks, peakScreen: () => peakScreen, dist: () => camera.dist };
 
   requestAnimationFrame(loop);
   setTimeout(parityCheck, 3500);
