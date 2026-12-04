@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.14";
-import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.14";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.14";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.14";
-import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.14";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.14";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.15";
+import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.15";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.15";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.15";
+import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.15";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.15";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -42,6 +42,9 @@ const state = {
   checkerCells: 7,
   iso: 0,
   isoOn: false,
+  yaw: -55,
+  pitch: 32,
+  dist: 2.3,
   lang: "en",
   tab: "wigner",
 };
@@ -80,6 +83,12 @@ let xs = null, ys = null;
 let dx = 0, dy = 0;
 
 let camera = { yaw: -55, pitch: 32, dist: 2.3 };
+
+function syncCameraState() {
+  state.yaw = camera.yaw;
+  state.pitch = camera.pitch;
+  state.dist = camera.dist;
+}
 let lastGpuGrid = 256;
 let dragging = null;
 
@@ -1320,11 +1329,13 @@ function wireControls() {
       const [a, b] = [...pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       camera.dist = Math.max(0.35, Math.min(8, pinch.camDist * (pinch.dist / Math.max(1, d))));
+      syncCameraState();
       return;
     }
     if (dragging) {
       camera.yaw = dragging.yaw - (e.clientX - dragging.x) * 0.35;
       camera.pitch = Math.max(-85, Math.min(85, dragging.pitch + (e.clientY - dragging.y) * 0.3));
+      syncCameraState();
       return;
     }
     if (state.view === "2d") { hoverReadout(e); return; }
@@ -1376,6 +1387,7 @@ function wireControls() {
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     camera.dist = Math.max(0.35, Math.min(8, camera.dist * (1 + Math.sign(e.deltaY) * 0.08)));
+    syncCameraState();
   }, { passive: false });
 
   window.addEventListener("keydown", (e) => {
@@ -1899,8 +1911,12 @@ function applyStateToControls() {
 }
 
 function resetAll() {
+  if (imported) clearImported();
   const keep = { lang: state.lang, theme: state.theme };
   Object.assign(state, DEFAULTS, keep);
+  camera.yaw = state.yaw;
+  camera.pitch = state.pitch;
+  camera.dist = state.dist;
   cpuResult = null;
   peaks = [];
   peakKey = "";
@@ -1919,6 +1935,9 @@ async function boot() {
   if (cfg.lang === undefined) state.lang = detectLang();
   if (cfg.theme === undefined) state.theme = localStorage.getItem("theme") || "light";
 
+  camera.yaw = state.yaw;
+  camera.pitch = state.pitch;
+  camera.dist = state.dist;
   applyStateToControls();
 
   applyTheme(state.theme);
