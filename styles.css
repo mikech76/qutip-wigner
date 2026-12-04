@@ -361,9 +361,12 @@ main {
 .row.check input { accent-color: var(--accent); width: 16px; height: 16px; }
 .row.check span { flex: 1; color: var(--muted); }
 
-.timeRow { gap: 10px; }
+.timeRow { gap: 8px; align-items: center; }
 .timeRow input { flex: 1; }
+.timeRow input[type="range"] { flex: 1 1 90px; min-width: 90px; }
+.timeRow input.timeSec { flex: 0 0 58px; width: 58px; }
 .unit { font-size: 11px; color: var(--muted); min-width: 18px; text-align: right; }
+.row > span.unit { flex: 0 0 auto; min-width: 10px; text-align: left; }
 .timeSec { width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
 
 button.icon {
