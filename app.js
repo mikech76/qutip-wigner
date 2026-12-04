@@ -1,9 +1,9 @@
-import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.15";
-import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.15";
-import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.15";
-import { strings, detectLang } from "./lib/i18n.js?v=1.9.15";
-import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.15";
-import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.15";
+import { initGPU, makeBench, lookAt, perspective, mul } from "./lib/gpu.js?v=1.9.16";
+import { makeTables, wignerClenshaw, qfunc } from "./lib/wigner.js?v=1.9.16";
+import { coherent, cat, fock, squeezed, kerr, density, moments } from "./lib/physics.js?v=1.9.16";
+import { strings, detectLang } from "./lib/i18n.js?v=1.9.16";
+import { HashState, DEFAULTS } from "./lib/hashstate.js?v=1.9.16";
+import { download, wignerCSV, wignerJSON, canvasToPNG, contourSVG, drawCaption } from "./lib/export.js?v=1.9.16";
 
 // Fock levels. 40 covers coherent, cat and Fock states; squeezing needs more:
 // at r = 2 the mean photon number is 13.15, but it saturates at 10.15 with 40
@@ -1045,35 +1045,6 @@ function patternTurn() {
   return Math.max(1, 2 * (mean + sd / 2));
 }
 
-// The slider is chi*t; the readout converts it to the animation seconds at the
-// current speed, which is what a person actually expects to see next to a clock.
-function chiSeconds() {
-  const rate = ((state.rate * Math.PI) / 180) / patternTurn();
-  return state.t / Math.max(1e-9, rate);
-}
-
-function renderTimeSeconds() {
-  const node = el("timeSec");
-  if (!node) return;
-  const rate = ((state.rate * Math.PI) / 180) / patternTurn();
-  const v = chiSeconds();
-  node.max = String(Math.max(1, Math.round(TAU / Math.max(1e-9, rate))));
-  setNum("timeSec", String(Math.round(v)));
-}
-
-function setTimeFromSeconds() {
-  const node = el("timeSec");
-  const s = Number(node.value);
-  if (!Number.isFinite(s)) { renderTimeSeconds(); return; }
-  const rate = ((state.rate * Math.PI) / 180) / patternTurn();
-  state.t = Math.max(0, Math.min(TAU, s * rate));
-  el("time").value = state.t.toFixed(3);
-  qNormDirty = true;
-  cpuResult = null;
-  renderTimeSeconds();
-  hashState.sync(state, { force: true });
-}
-
 function advance(dt) {
   const dchi = (((state.rate * Math.PI) / 180) / patternTurn()) * dt;
   let next = state.t + dchi;
@@ -1104,9 +1075,9 @@ function loop(now) {
   if (state.playing) {
     advance(dt);
     el("time").value = state.t.toFixed(3);
+    setNum("timeOut", state.t.toFixed(2));
   }
   render(now);
-  renderTimeSeconds();
   hashState.sync(state);
   updateBadge();
   requestAnimationFrame(loop);
@@ -1181,15 +1152,13 @@ function wireControls() {
     if (imported) clearImported();
     state.t = Number(e.target.value);
     qNormDirty = true;
-    renderTimeSeconds();
+    setNum("timeOut", state.t.toFixed(2));
     cpuResult = null;
   };
-  el("timeSec").onchange = setTimeFromSeconds;
 
   el("rate").oninput = (e) => {
     state.rate = Number(e.target.value);
     setNum("rateOut", String(state.rate));
-    renderTimeSeconds();
   };
   el("loopOn").onchange = (e) => { state.loop = e.target.checked; };
 
@@ -1236,6 +1205,7 @@ function wireControls() {
   link("fockOut", "fockN");
   link("squeezeROut", "squeezeR");
   link("squeezeThetaOut", "squeezeTheta");
+  link("timeOut", "time");
   link("rateOut", "rate");
   link("lightOut", "light");
   link("checkerOut", "checkerCells");
@@ -1881,7 +1851,7 @@ function applyStateToControls() {
   el("fockN").value = state.n;
   setNum("fockOut", String(state.n));
   el("time").value = state.t;
-  renderTimeSeconds();
+  setNum("timeOut", state.t.toFixed(2));
   el("rate").value = state.rate;
   setNum("rateOut", String(state.rate));
   el("loopOn").checked = state.loop;
